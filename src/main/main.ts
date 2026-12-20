@@ -4,11 +4,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
-import type { ActionResult, CreateResult, LibraryState, PlaylistPlace, Theme } from '../shared/types.ts';
+import type { ActionResult, CreateResult, FileList, LibraryState, PlaylistPlace, ProfileInfo, Theme } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
 import { backUp, openDatabase } from './database.ts';
 import { Library } from './library.ts';
 import { openWith } from './open-with.ts';
+import { Profiles } from './profiles.ts';
 import { Thumbnails } from './thumbnails.ts';
 import { findVlc, playPlaylist, shuffled } from './vlc.ts';
 import { FolderWatcher } from './watch.ts';
@@ -29,34 +30,55 @@ const backupFolder = testData
   : path.join(app.getPath('documents'), 'SimpleMediaController backups');
 app.setPath('userData', path.join(dataFolder, 'window'));
 
+/** A profile's library, and what works on it. Each profile has its own, and only one is open at a time. */
+interface OpenProfile {
+  info: ProfileInfo;
+  db: DatabaseSync;
+  library: Library;
+  thumbnails: Thumbnails;
+  watcher: FolderWatcher;
+}
+
 let mainWindow: BrowserWindow | null = null;
-let db: DatabaseSync;
-let library: Library;
+const profiles = new Profiles(dataFolder, backupFolder);
+let profileList: ProfileInfo[] = [];
+let open: OpenProfile | null = null;
 let notice: string | null = null;
 let scans = 0;
 let closing = false;
 let progressTimer: NodeJS.Timeout | null = null;
 const crashes = new Crashes();
-const thumbnails = new Thumbnails(path.join(dataFolder, 'thumbnails'));
-const watcher = new FolderWatcher((folderId) => void scanning(() => library.rescan(folderId)));
+const NONE: FileList = { count: 0, paths: [] };
+
+/**
+ * The profile a request works on. Each request takes it once, at its start,
+ * so switching profiles partway through can never send the rest of it to the other profile.
+ */
+function current(): OpenProfile {
+  if (!open) throw new Error('Please make a profile first.');
+  return open;
+}
 
 function currentTheme(): Theme {
-  const saved = library.getSetting('theme') as Theme;
+  const saved = open?.library.getSetting('theme') as Theme;
   return THEMES.includes(saved) ? saved : 'dark';
 }
 
 function currentState(): LibraryState {
+  const library = open?.library;
   return {
-    folders: library.folders(),
-    items: library.items(),
-    playlists: library.playlists(),
-    history: library.history(),
-    unsupported: library.unsupported(),
-    unreadable: library.unreadable(),
+    profile: open?.info ?? null,
+    profiles: profileList,
+    folders: library?.folders() ?? [],
+    items: library?.items() ?? [],
+    playlists: library?.playlists() ?? [],
+    history: library?.history() ?? [],
+    unsupported: library?.unsupported() ?? NONE,
+    unreadable: library?.unreadable() ?? NONE,
     settings: {
-      hideUnavailable: library.getSetting('hideUnavailable') === 'yes',
+      hideUnavailable: library?.getSetting('hideUnavailable') === 'yes',
       theme: currentTheme(),
-      playerPath: library.getSetting('playerPath') || null,
+      playerPath: library?.getSetting('playerPath') || null,
     },
     scanning: scans > 0,
     notice,
@@ -78,11 +100,11 @@ function announceSoon() {
 }
 
 function watchFolders() {
-  if (!closing) watcher.watch(library.folders().filter((folder) => folder.online));
+  if (!closing && open) open.watcher.watch(open.library.folders().filter((folder) => folder.online));
 }
 
 /** Runs something that reads folders, and keeps the window up to date. */
-async function scanning(work: () => Promise<unknown>): Promise<ActionResult> {
+async function scanning(profile: OpenProfile, work: () => Promise<unknown>): Promise<ActionResult> {
   if (closing) return { ok: true };
   scans += 1;
   announce();
@@ -90,6 +112,8 @@ async function scanning(work: () => Promise<unknown>): Promise<ActionResult> {
     await work();
     return { ok: true };
   } catch (error) {
+    // Switching profiles stops the scan. That isn't a problem to show.
+    if (open !== profile) return { ok: true };
     return failed((error as Error).message);
   } finally {
     scans -= 1;
@@ -111,24 +135,25 @@ function change(work: () => void): ActionResult {
 
 let checkingDrives = false;
 async function checkDrives() {
-  if (checkingDrives || closing) return;
+  const profile = open;
+  if (checkingDrives || closing || !profile) return;
   checkingDrives = true;
   try {
-    const changed = await library.checkDrives();
+    const changed = await profile.library.checkDrives();
     // Every time, because this also restarts watching a folder where it had stopped.
     watchFolders();
     if (changed) announce();
   } catch (error) {
-    if (!closing) console.error('Checking the drives failed:', (error as Error).message);
+    if (!closing && open === profile) console.error('Checking the drives failed:', (error as Error).message);
   } finally {
     checkingDrives = false;
   }
 }
 
 /** A failed backup must not stop the app, but the user should know. */
-function tryBackUp() {
+function tryBackUp(profile: OpenProfile) {
   try {
-    backUp(db, backupFolder);
+    backUp(profile.db, profiles.backupsOf(profile.info.id));
   } catch (error) {
     notice = `The library could not be backed up: ${(error as Error).message}`;
     announce();
@@ -158,20 +183,28 @@ handle('add-folder', async (): Promise<ActionResult> => {
     if (choice.canceled || !folder) return { ok: true };
   }
   const chosen = folder;
-  return scanning(() => library.addFolder(chosen));
+  const profile = current();
+  return scanning(profile, () => profile.library.addFolder(chosen));
 });
 
-handle('remove-folder', (folderId: number) => scanning(() => library.removeFolder(folderId)));
-handle('rescan', () => scanning(() => library.rescan()));
+handle('remove-folder', (folderId: number) => {
+  const profile = current();
+  return scanning(profile, () => profile.library.removeFolder(folderId));
+});
+handle('rescan', () => {
+  const profile = current();
+  return scanning(profile, () => profile.library.rescan());
+});
 
 const isId = (value: unknown): value is number => Number.isSafeInteger(value);
 
 // The page only sends item numbers, so it can't open anything outside the library.
-async function withCopy(itemId: number, work: (file: string) => unknown): Promise<ActionResult> {
+async function withCopy(itemId: number, work: (file: string, library: Library) => unknown): Promise<ActionResult> {
+  const { library } = current();
   const file = isId(itemId) ? await library.findCopy(itemId) : null;
   if (!file) return failed('That file can’t be reached right now.');
   try {
-    await work(file);
+    await work(file, library);
     return { ok: true };
   } catch (error) {
     return failed((error as Error).message);
@@ -179,7 +212,7 @@ async function withCopy(itemId: number, work: (file: string) => unknown): Promis
 }
 
 handle('open-item', (itemId: number) =>
-  withCopy(itemId, async (file) => {
+  withCopy(itemId, async (file, library) => {
     const problem = await shell.openPath(file);
     if (problem) throw new Error(`Windows could not open it: ${problem}`);
     library.recordOpened(itemId);
@@ -187,7 +220,7 @@ handle('open-item', (itemId: number) =>
   }),
 );
 handle('open-with', (itemId: number) =>
-  withCopy(itemId, async (file) => {
+  withCopy(itemId, async (file, library) => {
     await openWith(file);
     library.recordOpened(itemId);
     announce();
@@ -196,6 +229,7 @@ handle('open-with', (itemId: number) =>
 handle('show-in-folder', (itemId: number) => withCopy(itemId, (file) => shell.showItemInFolder(file)));
 
 handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionResult> => {
+  const { library } = current();
   const found: { itemId: number; file: string }[] = [];
   for (const itemId of itemIds.filter(isId)) {
     const file = await library.findCopy(itemId);
@@ -216,51 +250,54 @@ handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionR
   } catch (error) {
     return failed(`The player could not be started: ${(error as NodeJS.ErrnoException).code ?? 'unknown problem'}.`);
   }
-  return change(() => library.recordOpened(queue.map(({ itemId }) => itemId)));
+  return change(() => current().library.recordOpened(queue.map(({ itemId }) => itemId)));
 });
 
-handle('set-favorite', (itemIds: number[], favorite: boolean) => change(() => library.setFavorite(itemIds, favorite)));
+handle('set-favorite', (itemIds: number[], favorite: boolean) => change(() => current().library.setFavorite(itemIds, favorite)));
 
 handle('create-playlist', (name: string, itemIds: number[]): CreateResult => {
   let id = 0;
-  const result = change(() => (id = library.createPlaylist(name, itemIds)));
+  const result = change(() => (id = current().library.createPlaylist(name, itemIds)));
   return result.ok ? { ok: true, id } : result;
 });
-handle('rename-playlist', (id: number, name: string) => change(() => library.renamePlaylist(id, name)));
-handle('delete-playlist', (id: number) => change(() => library.deletePlaylist(id)));
-handle('add-to-playlist', (id: number, itemIds: number[]) => change(() => library.addToPlaylist(id, itemIds)));
-handle('remove-from-playlist', (id: number, entryIds: number[]) => change(() => library.removeFromPlaylist(id, entryIds)));
+handle('rename-playlist', (id: number, name: string) => change(() => current().library.renamePlaylist(id, name)));
+handle('delete-playlist', (id: number) => change(() => current().library.deletePlaylist(id)));
+handle('add-to-playlist', (id: number, itemIds: number[]) => change(() => current().library.addToPlaylist(id, itemIds)));
+handle('remove-from-playlist', (id: number, entryIds: number[]) => change(() => current().library.removeFromPlaylist(id, entryIds)));
 handle('restore-to-playlist', (id: number, places: PlaylistPlace[]) =>
-  change(() => library.restoreToPlaylist(id, places)),
+  change(() => current().library.restoreToPlaylist(id, places)),
 );
-handle('reorder-playlist', (id: number, entryIds: number[]) => change(() => library.reorderPlaylist(id, entryIds)));
+handle('reorder-playlist', (id: number, entryIds: number[]) => change(() => current().library.reorderPlaylist(id, entryIds)));
 
-handle('clear-history', () => change(() => library.clearHistory()));
+handle('clear-history', () => change(() => current().library.clearHistory()));
 handle('forget-items', (itemIds: number[]) =>
   change(() => {
+    const { library, thumbnails } = current();
     library.forgetItems(itemIds);
     void thumbnails.forget(itemIds);
   }),
 );
 handle('link-items', (from: number, to: number) =>
   change(() => {
+    const { library, thumbnails } = current();
     library.linkItems(from, to);
     void thumbnails.forget([from]);
   }),
 );
 
 handle('set-hide-unavailable', (hide: boolean) =>
-  change(() => library.setSetting('hideUnavailable', hide === true ? 'yes' : 'no')),
+  change(() => current().library.setSetting('hideUnavailable', hide === true ? 'yes' : 'no')),
 );
 handle('set-theme', (theme: Theme) =>
   change(() => {
     if (!THEMES.includes(theme)) throw new Error('That look isn’t available.');
-    library.setSetting('theme', theme);
+    current().library.setSetting('theme', theme);
     nativeTheme.themeSource = theme;
   }),
 );
 // Only the Windows file picker can name a program, so the page can't choose what gets run.
 handle('choose-player', async (): Promise<ActionResult> => {
+  const { library } = current();
   const choice = await dialog.showOpenDialog(mainWindow!, {
     title: 'Choose the program that plays playlists',
     properties: ['openFile'],
@@ -268,17 +305,113 @@ handle('choose-player', async (): Promise<ActionResult> => {
   });
   const program = choice.filePaths[0];
   if (choice.canceled || !program) return { ok: true };
-  return change(() => library.setSetting('playerPath', program));
+  return change(() => {
+    // The picker may have been open while the profile was switched.
+    if (open?.library !== library) throw new Error('The profile was switched, so the player wasn’t changed.');
+    library.setSetting('playerPath', program);
+  });
 });
-handle('reset-player', () => change(() => library.setSetting('playerPath', '')));
+handle('reset-player', () => change(() => current().library.setSetting('playerPath', '')));
 handle('dismiss-notice', () => change(() => (notice = null)));
 
-/** Answers `thumb/<item id>`. Pictures are made the first time they are asked for. */
+/** Profiles change one at a time, so two can never be opened at once. */
+let profileWork: Promise<unknown> = Promise.resolve();
+function changeProfiles(work: () => unknown): Promise<ActionResult> {
+  const result = profileWork.then(async (): Promise<ActionResult> => {
+    try {
+      await work();
+      return { ok: true };
+    } catch (error) {
+      return failed((error as Error).message);
+    } finally {
+      profileList = profiles.list();
+      if (open) open.info = profileList.find((profile) => profile.id === open!.info.id) ?? open.info;
+      announce();
+    }
+  });
+  profileWork = result;
+  return result;
+}
+
+async function openProfile(info: ProfileInfo): Promise<void> {
+  await closeProfile();
+  const folder = profiles.folderOf(info.id);
+  const opened = openDatabase(path.join(folder, 'library.db'), profiles.backupsOf(info.id));
+  const library = new Library(opened.db);
+  const thumbnails = new Thumbnails(path.join(folder, 'thumbnails'));
+  const profile: OpenProfile = {
+    info,
+    db: opened.db,
+    library,
+    thumbnails,
+    watcher: new FolderWatcher((folderId) => void scanning(profile, () => library.rescan(folderId))),
+  };
+  library.onProgress = announceSoon;
+  library.onForgotten = (ids) => void thumbnails.forget(ids);
+  open = profile;
+  notice = opened.notice;
+  profiles.setLast(info.id);
+  nativeTheme.themeSource = currentTheme();
+  announce();
+  void scanning(profile, () => library.rescan()).then(() => open === profile && tryBackUp(profile));
+}
+
+/** Stops everything working on the profile before its library is closed. */
+async function closeProfile(): Promise<void> {
+  const profile = open;
+  if (!profile) return;
+  open = null;
+  notice = null;
+  await profile.watcher.close();
+  await profile.library.close();
+  await profile.thumbnails.close();
+  tryBackUp(profile);
+  profile.db.close();
+}
+
+function profileNamed(id: unknown): ProfileInfo {
+  const info = profiles.list().find((profile) => profile.id === id);
+  if (!info) throw new Error('That profile no longer exists.');
+  return info;
+}
+
+handle('create-profile', (name: string) => changeProfiles(async () => openProfile(profiles.create(name))));
+handle('switch-profile', (id: number) =>
+  changeProfiles(async () => {
+    if (open?.info.id !== id) await openProfile(profileNamed(id));
+  }),
+);
+handle('rename-profile', (id: number, name: string) => changeProfiles(() => profiles.rename(id, name)));
+handle('delete-profile', (id: number) =>
+  changeProfiles(async () => {
+    profileNamed(id);
+    const wasOpen = open?.info.id === id;
+    if (wasOpen) await closeProfile();
+    try {
+      await profiles.delete(id);
+    } finally {
+      // Another profile, or the same one if it could not be deleted. With none left, the page asks for a new one.
+      const next = wasOpen ? profiles.last() : null;
+      if (next) await openProfile(next);
+    }
+  }),
+);
+
+/** Answers `thumb/<profile id>/<item id>`. Pictures are made the first time they are asked for. */
 async function servePicture(name: string): Promise<Response> {
-  const id = /^\d+$/.test(name) ? Number(name) : NaN;
-  const item = isId(id) ? library.pictureInfo(id) : null;
-  const picture = item && (await thumbnails.get(item, await library.findCopy(id)));
-  return picture ? net.fetch(pathToFileURL(picture).href) : new Response(null, { status: 404 });
+  const asked = /^(\d+)\/(\d+)$/.exec(name);
+  const profile = open;
+  // Every profile counts its items from 1, so the profile is part of the address.
+  if (!asked || !profile || Number(asked[1]) !== profile.info.id) return new Response(null, { status: 404 });
+  const id = Number(asked[2]);
+  try {
+    const item = profile.library.pictureInfo(id);
+    const picture = item && (await profile.thumbnails.get(item, await profile.library.findCopy(id)));
+    if (picture && open === profile) return net.fetch(pathToFileURL(picture).href);
+  } catch {
+    // The profile was closed meanwhile.
+  }
+  return new Response(null, { status: 404 });
 }
 
 /** Serves the built page from disk, so it never travels over the network. */
@@ -296,7 +429,7 @@ function servePage() {
 /** Kept as it was before maximizing, so leaving full size goes back to it. */
 function savePlace(window: BrowserWindow) {
   try {
-    library.setSetting('window', JSON.stringify({ ...window.getNormalBounds(), maximized: window.isMaximized() }));
+    profiles.saveWindowPlace(JSON.stringify({ ...window.getNormalBounds(), maximized: window.isMaximized() }));
   } catch (error) {
     console.error('The window’s place could not be saved:', (error as Error).message);
   }
@@ -304,7 +437,8 @@ function savePlace(window: BrowserWindow) {
 
 async function openWindow() {
   const { maximized, ...place } = readPlace(
-    library.getSetting('window'),
+    // Before profiles, the library kept it.
+    profiles.windowPlace() ?? open?.library.getSetting('window'),
     screen.getAllDisplays().map((display) => display.workArea),
   ) ?? { width: 1000, height: 720, maximized: false };
   const window = new BrowserWindow({
@@ -395,25 +529,26 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
-      const opened = openDatabase(path.join(dataFolder, 'library.db'), backupFolder);
-      db = opened.db;
-      notice = opened.notice;
-      library = new Library(db);
-      library.onProgress = announceSoon;
-      library.onForgotten = (ids) => void thumbnails.forget(ids);
-      nativeTheme.themeSource = currentTheme();
+      profiles.prepare(dataFolder);
+      profileList = profiles.list();
+      const last = profiles.last();
+      if (last) {
+        // A profile that can't be opened mustn't stop the app: the others can still be used.
+        await openProfile(last).catch((error: Error) => {
+          notice = `The profile “${last.name}” could not be opened: ${error.message}`;
+        });
+      }
       app.on('will-quit', () => {
         closing = true;
-        void watcher.close();
-        thumbnails.close();
-        tryBackUp();
-        db.close();
+        if (!open) return;
+        void open.watcher.close();
+        void open.thumbnails.close();
+        tryBackUp(open);
+        open.db.close();
       });
       session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
       servePage();
       await openWindow();
-      await scanning(() => library.rescan());
-      tryBackUp();
       setInterval(() => void checkDrives(), DRIVE_CHECK_MS);
     })
     .catch(couldNotStart);

@@ -10,6 +10,7 @@ const item = (id: number, more: Partial<LibraryItem> = {}): LibraryItem => ({
   favorite: false, availability: 'available', addedAt: id, ...more,
 });
 const library = (more: Partial<LibraryState> = {}): LibraryState => ({
+  profile: { id: 1, name: 'Mine' }, profiles: [{ id: 1, name: 'Mine' }],
   folders: [], items: [], playlists: [], history: [], scanning: false, notice: null, unsupported: { count: 0, paths: [] }, unreadable: { count: 0, paths: [] },
   settings: { hideUnavailable: false, theme: 'dark', playerPath: null }, ...more,
 });

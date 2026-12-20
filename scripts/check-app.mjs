@@ -1,7 +1,7 @@
 // Opens the real app with made-up files and uses it like a person would.
 // Nothing here touches the real library: everything is in a temporary folder.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +9,8 @@ import { DatabaseSync } from 'node:sqlite';
 const root = path.resolve(import.meta.dirname, '..');
 const base = mkdtempSync(path.join(os.tmpdir(), 'smc-check-'));
 const data = path.join(base, 'data');
+/** The first profile's library. */
+const libraryFile = path.join(data, 'profiles', '1', 'library.db');
 const small = path.join(base, 'small');
 const large = path.join(base, 'large');
 const PORT = 9377;
@@ -151,7 +153,8 @@ async function launch(folder) {
 }
 
 const sidebar = (name) => `[...document.querySelectorAll('nav button')].find((button) => button.textContent.trim().startsWith('${name}'))`;
-const ready = `Boolean(window.media && document.querySelector('nav button'))`;
+const ready = `Boolean(window.media && document.querySelector('nav button, .start'))`;
+const button = (name) => `[...document.querySelectorAll('button, [role=menuitem]')].find((each) => each.textContent.trim().startsWith('${name}'))`;
 const rowsShown = `document.querySelectorAll('[id^=row-]').length`;
 
 const PLACE = { x: 60, y: 40, width: 820, height: 560, maximized: false };
@@ -164,6 +167,13 @@ async function checkSmallLibrary() {
   for (let song = 1; song <= 4; song++) writeFileSync(path.join(small, `song ${song}.wav`), sound(song));
 
   const app = await launch(small);
+  // Making the first profile
+  check('the first start asks for a profile', (await app.state()).profile === null && (await app.run(`Boolean(document.querySelector('.start input'))`)));
+  await app.click(`document.querySelector('.start input')`);
+  await app.send('Input.insertText', { text: 'Mine' });
+  await app.click(button('Create profile'));
+  const made = await app.until(() => app.run(`Boolean(${sidebar('All')})`));
+  check('a profile can be made', made && (await app.state()).profile?.name === 'Mine', (await app.state()).profile);
   await app.run('window.media.addFolder()');
   await app.until(async () => !(await app.state()).scanning);
   let state = await app.state();
@@ -234,23 +244,69 @@ async function checkSmallLibrary() {
     await wait(part % 4 === 3 ? 3000 : 300);
   }
   const arrived = await app.until(async () => (await app.state()).items.some((item) => item.fileName === 'slow.wav' && item.size === slow.length));
-  const db = new DatabaseSync(path.join(data, 'library.db'), { readOnly: true });
+  const db = new DatabaseSync(libraryFile, { readOnly: true });
   const records = db.prepare("SELECT id, size FROM items WHERE file_name = 'slow.wav'").all();
   db.close();
   check('a slowly copied file ends up as one item', arrived && records.length === 1, records);
+
+  await checkProfiles(app);
 
   const place = await app.run(windowPlace);
   check('the page has no errors', app.problems.length === 0, app.problems);
   check('the app closes cleanly', (await app.close()) === 0);
 
   // Only this made-up library is changed: the page can't move its own window.
-  const settings = new DatabaseSync(path.join(data, 'library.db'));
-  const saved = JSON.parse(settings.prepare("SELECT value FROM settings WHERE key = 'window'").get()?.value ?? 'null');
+  const index = path.join(data, 'profiles.json');
+  const shared = JSON.parse(readFileSync(index, 'utf8'));
+  const saved = JSON.parse(shared.window ?? 'null');
   check('closing saves the window’s place', [saved?.width, saved?.height, saved?.x, saved?.y].join() === place, { saved, place });
-  settings.prepare("UPDATE settings SET value = ? WHERE key = 'window'").run(JSON.stringify(PLACE));
+  writeFileSync(index, JSON.stringify({ ...shared, window: JSON.stringify(PLACE) }));
+  const settings = new DatabaseSync(libraryFile);
   // A player that was chosen once and then uninstalled
   settings.prepare("INSERT INTO settings VALUES ('playerPath', ?)").run(path.join(base, 'gone', 'player.exe'));
   settings.close();
+}
+
+/** A second profile shares nothing with the first, even the same folder, and deleting it leaves nothing behind. */
+async function checkProfiles(app) {
+  const mine = await app.state();
+  const created = await app.run(`window.media.createProfile('Other')`);
+  await app.until(() => app.run(`Boolean(${sidebar('All')})`));
+  let other = await app.state();
+  check('a new profile starts empty', created.ok && other.profile.name === 'Other' &&
+    [other.folders, other.items, other.playlists, other.history].every((list) => list.length === 0), other);
+  // Pictures instead of a list, so this profile has options of its own saved in the window.
+  await app.click(`document.querySelector('[aria-label=Pictures]')`);
+  await app.run('window.media.addFolder()');
+  await app.until(async () => !(await app.state()).scanning && (await app.state()).items.length > 0);
+  other = await app.state();
+  check('the same folder in another profile has none of the first one’s favorites, playlists or history',
+    other.items.length > 0 && other.items.every((item) => !item.favorite) && other.playlists.length === 0 && other.history.length === 0, other);
+
+  await app.click(`document.querySelector('.nav-item.profile')`);
+  await app.click(button('Mine'));
+  await app.until(async () => (await app.state()).profile?.name === 'Mine');
+  const back = await app.state();
+  check('switching back shows the first profile as it was', back.playlists[0]?.name === 'Mix' &&
+    back.items.filter((item) => item.favorite).length === mine.items.filter((item) => item.favorite).length && back.history.length === mine.history.length,
+    { now: back.playlists, favorites: back.items.filter((item) => item.favorite).length });
+  check('each profile keeps its own list or pictures choice',
+    (await app.run(`document.querySelector('[aria-label=List]')?.getAttribute('aria-pressed')`)) === 'true');
+
+  const otherId = other.profile.id;
+  const otherFolder = path.join(data, 'profiles', String(otherId));
+  const hadFiles = existsSync(path.join(otherFolder, 'library.db'));
+  await app.run(`window.media.switchProfile(${otherId})`);
+  await app.click(`document.querySelector('.nav-item.profile')`);
+  await app.click(button('Delete profile'));
+  await app.click(`document.querySelector('dialog button.danger')`);
+  await app.until(async () => (await app.state()).profiles.length === 1);
+  const after = await app.state();
+  const keys = await app.run('Object.keys(localStorage)');
+  check('deleting a profile leaves nothing of it behind', hadFiles && after.profile?.name === 'Mine' && after.profiles.length === 1 &&
+    !existsSync(otherFolder) && !existsSync(path.join(data, 'backups', String(otherId))) && !keys.includes(`view-options:${otherId}`),
+    { profile: after.profile, left: existsSync(otherFolder), keys });
+  check('the first profile still has its playlist', after.playlists[0]?.name === 'Mix');
 }
 
 async function checkAfterRestart() {

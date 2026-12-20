@@ -6,21 +6,14 @@ import { ErrorScreen } from './ErrorScreen.tsx';
 import { LibraryView } from './LibraryView.tsx';
 import { Menu, type MenuRequest } from './Menu.tsx';
 import { Note } from './Note.tsx';
+import { ProfileStart } from './ProfileStart.tsx';
+import { forgetDeletedOptions, optionsKey, storedOptions } from './profiles.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { playlistIn, readOptions, type Options, type ViewId } from './view.ts';
 
-const OPTIONS_KEY = 'view-options';
-
 export function App() {
   const [state, setState] = useState<LibraryState | null>(null);
-  const [chosenView, go] = useState<ViewId>('all');
-  const [options, setOptions] = useState(() => readOptions(localStorage.getItem(OPTIONS_KEY)));
-  const [problem, setProblem] = useState('');
   const [unreadable, setUnreadable] = useState(false);
-  const [note, setNote] = useState<{ id: number; message: string; undo?: () => void } | null>(null);
-  const [menu, setMenu] = useState<MenuRequest | null>(null);
-  const [dialog, setDialog] = useState<ReactNode>(null);
-  const lastNote = useRef(0);
 
   useEffect(() => {
     const stop = window.media.onStateChanged(setState);
@@ -33,10 +26,33 @@ export function App() {
     if (theme) document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  const changeOptions = useCallback((next: Options) => {
-    setOptions(next);
-    localStorage.setItem(OPTIONS_KEY, JSON.stringify(next));
-  }, []);
+  const profiles = state?.profiles;
+  useEffect(() => {
+    if (profiles) forgetDeletedOptions(profiles);
+  }, [profiles]);
+
+  if (!state) return unreadable ? <ErrorScreen /> : <p className="loading">Opening your library…</p>;
+  if (!state.profile) return <ProfileStart state={state} />;
+  // Drawn afresh for each profile, so nothing on screen, such as an undo, can reach into another profile.
+  return <ProfileView key={state.profile.id} state={state} profileId={state.profile.id} />;
+}
+
+function ProfileView({ state, profileId }: { state: LibraryState; profileId: number }) {
+  const [chosenView, go] = useState<ViewId>('all');
+  const [options, setOptions] = useState(() => readOptions(storedOptions(profileId)));
+  const [problem, setProblem] = useState('');
+  const [note, setNote] = useState<{ id: number; message: string; undo?: () => void } | null>(null);
+  const [menu, setMenu] = useState<MenuRequest | null>(null);
+  const [dialog, setDialog] = useState<ReactNode>(null);
+  const lastNote = useRef(0);
+
+  const changeOptions = useCallback(
+    (next: Options) => {
+      setOptions(next);
+      localStorage.setItem(optionsKey(profileId), JSON.stringify(next));
+    },
+    [profileId],
+  );
   const dismissProblem = useCallback(() => setProblem(''), []);
   const closeNote = useCallback(() => setNote(null), []);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -53,9 +69,8 @@ export function App() {
     }
   }, []);
 
-  const app = useMemo<AppContextValue | null>(
-    () =>
-      state && {
+  const app = useMemo<AppContextValue>(
+    () => ({
         state,
         go,
         run,
@@ -71,13 +86,9 @@ export function App() {
           setProblem('');
           setDialog(null);
         },
-      },
+    }),
     [state, run, problem, dismissProblem],
   );
-
-  if (!app || !state) {
-    return unreadable ? <ErrorScreen /> : <p className="loading">Opening your library…</p>;
-  }
 
   // The playlist on screen may just have been deleted.
   const view = chosenView.startsWith('playlist:') && !playlistIn(state, chosenView) ? 'all' : chosenView;

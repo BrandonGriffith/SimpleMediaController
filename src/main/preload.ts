@@ -26,6 +26,10 @@ const api: AppApi = {
   choosePlayer: () => ipcRenderer.invoke('choose-player'),
   resetPlayer: () => ipcRenderer.invoke('reset-player'),
   dismissNotice: () => ipcRenderer.invoke('dismiss-notice'),
+  createProfile: (name) => ipcRenderer.invoke('create-profile', name),
+  switchProfile: (profileId) => ipcRenderer.invoke('switch-profile', profileId),
+  renameProfile: (profileId, name) => ipcRenderer.invoke('rename-profile', profileId, name),
+  deleteProfile: (profileId) => ipcRenderer.invoke('delete-profile', profileId),
   onStateChanged: (listener) => {
     const forward = (_event: unknown, state: LibraryState) => listener(state);
     ipcRenderer.on('state-changed', forward);

@@ -77,6 +77,12 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; container: 
 .nav-item .count { color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .nav-item.expand { display: none; }
 .nav-item.settings { flex: none; width: auto; margin: 8px; }
+.nav-item.profile { flex: none; width: auto; margin: 10px 8px 0; font-weight: 600; }
+.nav-item.profile .label + .icon { width: 16px; height: 16px; }
+.start { display: flex; flex-direction: column; height: 100%; }
+.start .field { width: min(320px, 100%); margin-top: 8px; text-align: left; }
+.start .profiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 480px; margin: 0; padding: 0; list-style: none; }
+.start .profiles button { margin-top: 0; }
 .sidebar section { margin-top: 16px; }
 .sidebar section header { display: flex; align-items: center; gap: 2px; padding: 0 2px 2px 10px; }
 .sidebar h2 { flex: 1; color: var(--muted); font-size: 12px; font-weight: 600; }
@@ -244,6 +250,8 @@ dialog section .hint { margin-top: 6px; font-size: 13px; }
   .nav-scroll { padding-block: 4px; scrollbar-width: none; }
   .nav-item { padding: 0 8px; }
   .nav-item.settings { margin: 4px 8px; }
+  .nav-item.profile { margin: 4px 8px 0; }
+  .sidebar:not(.open) .nav-item.profile .label + .icon { display: none; }
   .sidebar.open nav { width: 256px; box-shadow: var(--shadow); }
   .sidebar:not(.open) section, .sidebar:not(.open) .count { display: none; }
   /* Out of sight, but still the button's name for a screen reader. */

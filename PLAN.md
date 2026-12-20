@@ -85,7 +85,11 @@ Scanning runs in the background, so the window stays responsive and files appear
 
 The user's decision (2026-12-19): use the database built into Electron, and don't install a separate one. Tested in Electron 45.6.1: SQLite 3.54.1 and its text search both work.
 
-The library is one file in `SimpleMediaController Data` in the user's home folder, outside the project so it can't end up on GitHub:
+Everything is kept per profile (the user's decision, 2026-12-20). Each profile is a folder, `SimpleMediaController Data\profiles\<number>`, in the user's home folder, outside the project so it can't end up on GitHub. Nothing is shared between profiles: tracking a folder in one has no effect on another. The only shared file, `profiles.json`, says which profile was used last and where the window was. Profile numbers are never used twice.
+
+Deleting a profile permanently deletes its folder and its backup folder, and the window forgets its sort and layout choices. Nothing of it is kept; a new profile starts empty. The music and video files themselves are never touched. A library from before profiles moved into a first profile named "My library", backups and pictures included.
+
+Each profile's library is one file:
 
 - `items`: kind, title, artist, album, length, favorite
 - `fingerprints`: every fingerprint an item has had, so copies from before a tag edit still match
@@ -101,7 +105,7 @@ The small pictures are beside it in `thumbnails`. They aren't backed up, because
 Safeguards:
 
 - Related changes are saved together or not at all, so a crash can't leave half a change.
-- Dated backups go to `Documents\SimpleMediaController backups`: one a day, made at startup and when the app closes, keeping the newest 14.
+- Dated backups go to `Documents\SimpleMediaController backups\<profile number>`: one a day, made at startup and when the app closes, keeping the newest 14.
 - If the file is ever damaged, it is set aside, never overwritten, and the newest good backup is loaded with a message saying so.
 - Only one copy of the app runs at a time.
 

@@ -4,6 +4,7 @@ import { useApp } from './app-context.ts';
 import { Confirm } from './Dialog.tsx';
 import { Icon, type IconName } from './Icons.tsx';
 import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
+import { profileMenu } from './profiles.tsx';
 import { SettingsDialog } from './SettingsDialog.tsx';
 import { count, countIn, folderName, VIEW_TITLES, type ViewId } from './view.ts';
 
@@ -67,6 +68,19 @@ export function Sidebar({ view }: { view: ViewId }) {
           onClick={() => setOpen(!open)}
         >
           <Icon name={open ? 'close' : 'panel'} />
+        </button>
+        <button
+          className="nav-item profile"
+          aria-haspopup="menu"
+          title={`Profile: ${state.profile!.name}`}
+          onClick={(event) => {
+            const place = event.currentTarget.getBoundingClientRect();
+            showMenu({ label: 'Profiles', entries: profileMenu(app), x: place.left, y: place.bottom + 2 });
+          }}
+        >
+          <Icon name="person" />
+          <span className="label">{state.profile!.name}</span>
+          <Icon name="open" />
         </button>
         <div className="nav-scroll">
           <ul>

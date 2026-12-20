@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import type { LibraryItem } from '../shared/types.ts';
+import { useApp } from './app-context.ts';
 import { Icon } from './Icons.tsx';
 import { count, formatDuration, formatSize, UNAVAILABLE, type Row } from './view.ts';
 
@@ -8,15 +9,16 @@ const missing = new Set<string>();
 
 export function Picture({ item }: { item: LibraryItem }) {
   const [, refresh] = useState(0);
+  const profileId = useApp().state.profile?.id;
   // An offline file may have a picture again once its drive is back.
-  const key = `${item.id}/${item.size}/${item.availability}`;
+  const key = `${profileId}/${item.id}/${item.size}/${item.availability}`;
   return (
     <span className="picture">
       <Icon name={item.kind} />
       {!missing.has(key) && (
         <img
           key={key}
-          src={`thumb/${item.id}?v=${item.size}`}
+          src={`thumb/${profileId}/${item.id}?v=${item.size}`}
           loading="lazy"
           alt=""
           draggable={false}
