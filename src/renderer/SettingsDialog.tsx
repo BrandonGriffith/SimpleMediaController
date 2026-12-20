@@ -14,6 +14,7 @@ const KEYS: [string, string][] = [
   ['F', 'Add to or remove from favorites'],
   ['Shift + F10', 'Open the menu for a file'],
   ['Ctrl + F', 'Search'],
+  ['F5', 'Look for new and removed files'],
   ['Ctrl + Plus or Minus', 'Make everything larger or smaller'],
   ['Ctrl + 0', 'Go back to the normal size'],
   ['Alt + Up or Down', 'Move within a playlist'],
