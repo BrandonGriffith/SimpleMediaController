@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AppApi, LibraryState } from '../shared/types.ts';
+import type { StateUpdate } from '../shared/state-update.ts';
+import type { AppApi } from '../shared/types.ts';
 
 const api: AppApi = {
   getState: () => ipcRenderer.invoke('get-state'),
@@ -19,6 +20,7 @@ const api: AppApi = {
   restoreToPlaylist: (playlistId, places) => ipcRenderer.invoke('restore-to-playlist', playlistId, places),
   reorderPlaylist: (playlistId, entryIds) => ipcRenderer.invoke('reorder-playlist', playlistId, entryIds),
   clearHistory: () => ipcRenderer.invoke('clear-history'),
+  undo: (token) => ipcRenderer.invoke('undo', token),
   forgetItems: (itemIds) => ipcRenderer.invoke('forget-items', itemIds),
   linkItems: (unavailableItemId, availableItemId) => ipcRenderer.invoke('link-items', unavailableItemId, availableItemId),
   setHideUnavailable: (hide) => ipcRenderer.invoke('set-hide-unavailable', hide),
@@ -33,7 +35,7 @@ const api: AppApi = {
   listBackups: () => ipcRenderer.invoke('list-backups'),
   restoreBackup: (date) => ipcRenderer.invoke('restore-backup', date),
   onStateChanged: (listener) => {
-    const forward = (_event: unknown, state: LibraryState) => listener(state);
+    const forward = (_event: unknown, update: StateUpdate) => listener(update);
     ipcRenderer.on('state-changed', forward);
     return () => ipcRenderer.off('state-changed', forward);
   },

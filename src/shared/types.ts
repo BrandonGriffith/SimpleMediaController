@@ -1,3 +1,5 @@
+import type { FullState, StateUpdate } from './state-update.ts';
+
 export type MediaKind = 'music' | 'video';
 
 /** available: can be opened now. offline: its folder or drive can't be reached. gone: deleted, or its folder was removed. */
@@ -103,6 +105,9 @@ export interface BackupInfo {
   savedAt: number;
 }
 
+/** Undo takes the number, while the message that offers it is on screen. */
+export type UndoResult = { ok: true; undo: number } | { ok: false; message: string };
+
 export type ActionResult = { ok: true } | { ok: false; message: string };
 export type CreateResult = { ok: true; id: number } | { ok: false; message: string };
 
@@ -111,8 +116,9 @@ export type CreateResult = { ok: true; id: number } | { ok: false; message: stri
  * Pictures are at `thumb/<profile id>/<item id>?v=<item size>`, relative to the page. Items without one answer 404.
  */
 export interface AppApi {
-  getState(): Promise<LibraryState>;
-  onStateChanged(listener: (state: LibraryState) => void): () => void;
+  /** Everything. After it, onStateChanged sends only what changed: see state-update.ts. */
+  getState(): Promise<FullState>;
+  onStateChanged(listener: (update: StateUpdate) => void): () => void;
 
   /** Shows the Windows folder picker. Cancelling it is not an error. */
   addFolder(): Promise<ActionResult>;
@@ -130,7 +136,7 @@ export interface AppApi {
 
   createPlaylist(name: string, itemIds: number[]): Promise<CreateResult>;
   renamePlaylist(playlistId: number, name: string): Promise<ActionResult>;
-  deletePlaylist(playlistId: number): Promise<ActionResult>;
+  deletePlaylist(playlistId: number): Promise<UndoResult>;
   addToPlaylist(playlistId: number, itemIds: number[]): Promise<ActionResult>;
   removeFromPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
   /** Undoes a removal. Each place is where the item was in the list before anything was removed. */
@@ -138,7 +144,9 @@ export interface AppApi {
   /** Takes every entry of the playlist, in the new order. */
   reorderPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
 
-  clearHistory(): Promise<ActionResult>;
+  clearHistory(): Promise<UndoResult>;
+  /** Undoes the last deleted playlist or cleared history. */
+  undo(token: number): Promise<ActionResult>;
 
   /** Permanently forgets items that are gone, including their favorites, playlist places and history. */
   forgetItems(itemIds: number[]): Promise<ActionResult>;

@@ -108,6 +108,9 @@ Safeguards:
 - Dated backups go to `Documents\SimpleMediaController backups\<profile number>`: one a day, made at startup and when the app closes, keeping the newest 14.
 - If the file is ever damaged, it is set aside, never overwritten, and the newest good backup is loaded with a message saying so.
 - Settings has "Restore a backup…", to undo a mistake such as a deleted playlist. Only a backup that opens cleanly replaces the library.
+- Deleting a playlist and clearing the history ask nothing first: the message after them has an Undo button.
+- After the first full state, the window is sent only what changed (`src/shared/state-update.ts`).
+- Restoring a backup never winds item numbers back, so a saved picture can't turn up on another item.
 - The history keeps its newest 20,000 lines, the most that can be shown; older ones are removed as new ones are added.
 - Only one copy of the app runs at a time.
 

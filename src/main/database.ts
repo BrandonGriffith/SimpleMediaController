@@ -161,12 +161,41 @@ export function backupFile(backupFolder: string, date: unknown): string {
   return path.join(backupFolder, name);
 }
 
-/** Puts a backup in place of the library, which must be closed. Nothing changes unless the backup is good. */
-export function restoreBackup(file: string, backup: string): void {
+/** The library's items, and the highest number one was ever given. Nothing for a file that can't be read. */
+function itemsIn(file: string): { ids: number[]; highest: number } {
+  try {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const ids = (db.prepare('SELECT id FROM items').all() as { id: number }[]).map((row) => row.id);
+      const counter = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'items'").get() as { seq: number } | undefined;
+      return { ids, highest: Math.max(counter?.seq ?? 0, ...ids) };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return { ids: [], highest: 0 };
+  }
+}
+
+/**
+ * Puts a backup in place of the library, which must be closed. Nothing changes unless the backup is good.
+ * Item numbers carry on from the library's, never the backup's, so none is used twice. Answers the items it dropped.
+ */
+export function restoreBackup(file: string, backup: string): number[] {
   const copy = `${file}.restoring`;
+  const before = itemsIn(file);
+  let kept: Set<number>;
   try {
     copyFileSync(backup, copy);
-    openChecked(copy).close();
+    const db = openChecked(copy);
+    try {
+      kept = new Set((db.prepare('SELECT id FROM items').all() as { id: number }[]).map((row) => row.id));
+      db.prepare("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = 'items'").run(before.highest);
+      db.prepare("INSERT INTO sqlite_sequence (name, seq) SELECT 'items', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'items')")
+        .run(before.highest);
+    } finally {
+      db.close();
+    }
   } catch (error) {
     rmSync(copy, { force: true });
     throw new Error(`That backup can’t be used: ${(error as Error).message}`);
@@ -174,6 +203,7 @@ export function restoreBackup(file: string, backup: string): void {
   // A leftover journal would be applied to the restored file.
   rmSync(`${file}-journal`, { force: true });
   renameSync(copy, file);
+  return before.ids.filter((id) => !kept.has(id));
 }
 
 export interface OpenedDatabase {

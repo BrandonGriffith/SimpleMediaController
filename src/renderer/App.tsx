@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { applyUpdate, type FullState } from '../shared/state-update.ts';
 import type { ActionResult, LibraryState } from '../shared/types.ts';
 import { AppContext, type AppContextValue } from './app-context.ts';
 import { Banner } from './Dialog.tsx';
@@ -14,13 +15,40 @@ import { playlistIn, readOptions, type Options, type ViewId } from './view.ts';
 const APP_NAME = 'Simple Media Controller';
 
 export function App() {
-  const [state, setState] = useState<LibraryState | null>(null);
+  const [full, setFull] = useState<FullState | null>(null);
   const [unreadable, setUnreadable] = useState(false);
+  const state = full?.state ?? null;
 
   useEffect(() => {
-    const stop = window.media.onStateChanged(setState);
-    window.media.getState().then(setState, () => setUnreadable(true));
-    return stop;
+    let alive = true;
+    let current: FullState | null = null;
+    let asking = false;
+    const show = (next: FullState) => {
+      current = next;
+      setFull(next);
+    };
+    // Also when an update doesn't follow on from what is here.
+    const askForEverything = () => {
+      if (asking) return;
+      asking = true;
+      window.media.getState().then(
+        (got) => {
+          asking = false;
+          if (alive) show(got);
+        },
+        () => alive && setUnreadable(true),
+      );
+    };
+    const stop = window.media.onStateChanged((update) => {
+      const next = applyUpdate(current, update);
+      if (next) show(next);
+      else askForEverything();
+    });
+    askForEverything();
+    return () => {
+      alive = false;
+      stop();
+    };
   }, []);
 
   const theme = state?.settings.theme;

@@ -60,6 +60,23 @@ test('a chosen backup replaces the library, and only a good one', async () => {
   expect(existsSync(`${file}.restoring`)).toBe(false);
 });
 
+test('a restored backup carries on numbering items from the library, and names the items it dropped', () => {
+  const { db } = start();
+  addFolder(db, 'one');
+  const add = db.prepare("INSERT INTO items (kind, title, file_name, size, added_at) VALUES ('music', ?, 'x', 1, 0) RETURNING id");
+  const first = (add.get('first') as { id: number }).id;
+  backUp(db, backups, new Date('2026-04-01T12:00:00'));
+  const later = [(add.get('second') as { id: number }).id, (add.get('third') as { id: number }).id];
+  db.prepare('DELETE FROM items WHERE id = ?').run(later[1]!);
+  db.close();
+
+  expect(restoreBackup(file, backupFile(backups, '2026-04-01'))).toEqual([later[0]]);
+  const restored = start().db;
+  const next = (restored.prepare("INSERT INTO items (kind, title, file_name, size, added_at) VALUES ('music', 'new', 'x', 1, 0) RETURNING id").get() as { id: number }).id;
+  expect(next).toBeGreaterThan(later[1]!);
+  expect(first).toBeLessThan(later[0]!);
+});
+
 test('a change that fails halfway is undone completely', () => {
   const { db } = start();
   expect(() =>

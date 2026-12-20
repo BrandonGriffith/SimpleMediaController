@@ -101,7 +101,7 @@ async function launch(folder) {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   };
-  const state = () => run('window.media.getState()');
+  const state = () => run('window.media.getState().then((full) => full.state)');
   const app = {
     run,
     send,
@@ -190,6 +190,15 @@ async function checkSmallLibrary() {
   const opened = await app.run(rowsShown);
   check('a played list is one line that opens', closed === 1 && opened === 3, { closed, opened });
 
+  // Clearing the history, and undoing it
+  const historyBefore = JSON.stringify((await app.state()).history.map((entry) => entry.itemIds));
+  await app.click(button('Clear history'));
+  const emptied = await app.until(async () => (await app.state()).history.length === 0, 3000);
+  await app.click(button('Undo'));
+  await app.until(async () => (await app.state()).history.length > 0, 3000);
+  const historyAfter = JSON.stringify((await app.state()).history.map((entry) => entry.itemIds));
+  check('clearing the history can be undone', emptied && historyAfter === historyBefore, { historyBefore, historyAfter });
+
   // Removing from a playlist, and undoing it
   await app.run(`window.media.createPlaylist('Mix', [${ids}])`);
   const order = async () => (await app.state()).playlists[0].entries.map((entry) => entry.itemId).join();
@@ -204,6 +213,18 @@ async function checkSmallLibrary() {
     const back = await app.until(async () => (await order()) === ids.join(), 3000);
     check(`a removed song comes back to its place with the ${undo}`, without === [ids[0], ids[2], ids[3]].join() && back, { without, now: await order() });
   }
+
+  // Deleting a playlist, and undoing it
+  const mix = (await app.state()).playlists[0];
+  await app.run(`${sidebar('Mix')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 200 }))`);
+  await app.click(button('Delete playlist'));
+  const deleted = await app.until(async () => (await app.state()).playlists.length === 0, 3000);
+  await app.click(button('Undo'));
+  await app.until(async () => (await app.state()).playlists.length === 1, 3000);
+  const putBack = (await app.state()).playlists[0];
+  check('deleting a playlist can be undone', deleted && putBack.id === mix.id && putBack.name === 'Mix' &&
+    putBack.entries.map((entry) => entry.itemId).join() === ids.join(), putBack);
+  await app.click(sidebar('Mix'));
 
   // Hidden files and the numbers in the sidebar
   await app.run(`window.media.setFavorite([${ids[0]}, ${ids[3]}], true)`);
