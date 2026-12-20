@@ -11,6 +11,8 @@ import { forgetDeletedOptions, optionsKey, storedOptions } from './profiles.tsx'
 import { Sidebar } from './Sidebar.tsx';
 import { playlistIn, readOptions, type Options, type ViewId } from './view.ts';
 
+const APP_NAME = 'Simple Media Controller';
+
 export function App() {
   const [state, setState] = useState<LibraryState | null>(null);
   const [unreadable, setUnreadable] = useState(false);
@@ -31,21 +33,31 @@ export function App() {
     if (profiles) forgetDeletedOptions(profiles);
   }, [profiles]);
 
+  // The taskbar shows it too.
+  const profileName = state?.profile?.name;
+  useEffect(() => {
+    document.title = profileName ? `${profileName} – ${APP_NAME}` : APP_NAME;
+  }, [profileName]);
+
   if (!state) return unreadable ? <ErrorScreen /> : <p className="loading">Opening your library…</p>;
-  if (!state.profile) return <ProfileStart state={state} />;
+  if (!state.profile) return <StartView state={state} />;
   // Drawn afresh for each profile, so nothing on screen, such as an undo, can reach into another profile.
   return <ProfileView key={state.profile.id} state={state} profileId={state.profile.id} />;
+}
+
+function StartView({ state }: { state: LibraryState }) {
+  const { app, overlays } = useShell(state, () => {});
+  return (
+    <AppContext value={app}>
+      <ProfileStart />
+      {overlays}
+    </AppContext>
+  );
 }
 
 function ProfileView({ state, profileId }: { state: LibraryState; profileId: number }) {
   const [chosenView, go] = useState<ViewId>('all');
   const [options, setOptions] = useState(() => readOptions(storedOptions(profileId)));
-  const [problem, setProblem] = useState('');
-  const [note, setNote] = useState<{ id: number; message: string; undo?: () => void } | null>(null);
-  const [menu, setMenu] = useState<MenuRequest | null>(null);
-  const [dialog, setDialog] = useState<ReactNode>(null);
-  const lastNote = useRef(0);
-
   const changeOptions = useCallback(
     (next: Options) => {
       setOptions(next);
@@ -53,6 +65,37 @@ function ProfileView({ state, profileId }: { state: LibraryState; profileId: num
     },
     [profileId],
   );
+  const { app, overlays } = useShell(state, go);
+  const { run, problem, dismissProblem } = app;
+
+  // The playlist on screen may just have been deleted.
+  const view = chosenView.startsWith('playlist:') && !playlistIn(state, chosenView) ? 'all' : chosenView;
+
+  return (
+    <AppContext value={app}>
+      <div className="app">
+        <Sidebar view={view} />
+        <main>
+          {state.notice && (
+            <Banner kind="notice" onDismiss={() => run(window.media.dismissNotice())}>{state.notice}</Banner>
+          )}
+          {problem && <Banner kind="problem" onDismiss={dismissProblem}>{problem}</Banner>}
+          <LibraryView key={view} view={view} options={options} onOptions={changeOptions} />
+        </main>
+      </div>
+      {overlays}
+    </AppContext>
+  );
+}
+
+/** Messages, menus and dialogs, for the start screen as much as for a profile. */
+function useShell(state: LibraryState, go: (view: ViewId) => void) {
+  const [problem, setProblem] = useState('');
+  const [note, setNote] = useState<{ id: number; message: string; undo?: () => void } | null>(null);
+  const [menu, setMenu] = useState<MenuRequest | null>(null);
+  const [dialog, setDialog] = useState<ReactNode>(null);
+  const lastNote = useRef(0);
+
   const dismissProblem = useCallback(() => setProblem(''), []);
   const closeNote = useCallback(() => setNote(null), []);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -87,27 +130,15 @@ function ProfileView({ state, profileId }: { state: LibraryState; profileId: num
           setDialog(null);
         },
     }),
-    [state, run, problem, dismissProblem],
+    [state, go, run, problem, dismissProblem],
   );
 
-  // The playlist on screen may just have been deleted.
-  const view = chosenView.startsWith('playlist:') && !playlistIn(state, chosenView) ? 'all' : chosenView;
-
-  return (
-    <AppContext value={app}>
-      <div className="app">
-        <Sidebar view={view} />
-        <main>
-          {state.notice && (
-            <Banner kind="notice" onDismiss={() => run(window.media.dismissNotice())}>{state.notice}</Banner>
-          )}
-          {problem && <Banner kind="problem" onDismiss={dismissProblem}>{problem}</Banner>}
-          <LibraryView key={view} view={view} options={options} onOptions={changeOptions} />
-        </main>
-      </div>
+  const overlays = (
+    <>
       <div className="note" role="status">{note && <Note key={note.id} message={note.message} undo={note.undo} onClose={closeNote} />}</div>
       {menu && <Menu key={`${menu.x},${menu.y}`} {...menu} onClose={closeMenu} />}
       {dialog}
-    </AppContext>
+    </>
   );
+  return { app, overlays };
 }

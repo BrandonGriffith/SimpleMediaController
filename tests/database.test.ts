@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { backUp, openDatabase, transaction } from '../src/main/database.ts';
+import { backUp, backupFile, backupsIn, openDatabase, restoreBackup, transaction } from '../src/main/database.ts';
 
 let base: string;
 let file: string;
@@ -42,6 +42,23 @@ function backedUp(...days: string[]) {
   }
   db.close();
 }
+
+test('a chosen backup replaces the library, and only a good one', async () => {
+  backedUp('2026-03-01', '2026-03-02');
+  expect(backupsIn(backups).map((backup) => backup.date)).toEqual(['2026-03-02', '2026-03-01']);
+  for (const wrong of ['../library', '2026-03-03', 'nope', 7]) expect(() => backupFile(backups, wrong)).toThrow('no longer exists');
+
+  await writeFile(`${file}-journal`, 'left over');
+  restoreBackup(file, backupFile(backups, '2026-03-01'));
+  expect(existsSync(`${file}-journal`)).toBe(false);
+  expect(folders(start().db)).toEqual(['2026-03-01']);
+  open.pop()!.close();
+
+  await writeFile(path.join(backups, 'library 2026-03-02.db'), 'not a library');
+  expect(() => restoreBackup(file, backupFile(backups, '2026-03-02'))).toThrow('can’t be used');
+  expect(folders(start().db)).toEqual(['2026-03-01']);
+  expect(existsSync(`${file}.restoring`)).toBe(false);
+});
 
 test('a change that fails halfway is undone completely', () => {
   const { db } = start();

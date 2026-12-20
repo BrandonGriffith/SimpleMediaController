@@ -25,7 +25,8 @@ export function forgetDeletedOptions(profiles: ProfileInfo[]) {
   }
 }
 
-export function profileMenu({ state, showDialog, run }: AppContextValue): MenuEntry[] {
+export function profileMenu(app: AppContextValue): MenuEntry[] {
+  const { state, showDialog, run } = app;
   const profile = state.profile!;
   return [
     ...state.profiles.map((each): MenuEntry => ({
@@ -47,6 +48,13 @@ export function profileMenu({ state, showDialog, run }: AppContextValue): MenuEn
           />,
         ),
     },
+    ...changeEntries(app, profile),
+  ];
+}
+
+/** Rename and delete. Also offered for profiles that aren't open, as one that can't be opened still needs them. */
+export function changeEntries({ showDialog, run }: AppContextValue, profile: ProfileInfo): MenuEntry[] {
+  return [
     {
       label: 'Rename profile…',
       action: () =>

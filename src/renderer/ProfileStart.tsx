@@ -1,24 +1,21 @@
 import { useState } from 'react';
-import type { ActionResult, LibraryState } from '../shared/types.ts';
+import type { ActionResult } from '../shared/types.ts';
+import { useApp } from './app-context.ts';
 import { Banner } from './Dialog.tsx';
+import { Icon } from './Icons.tsx';
+import { changeEntries } from './profiles.tsx';
 
-/** Shown when no profile is open: before the first one is made, or after the last one was deleted. */
-export function ProfileStart({ state }: { state: LibraryState }) {
+/** Shown when no profile is open: before the first one is made, after the last one was deleted, or if one couldn't be opened. */
+export function ProfileStart() {
+  const app = useApp();
+  const { state, problem, dismissProblem, showMenu } = app;
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState('');
 
   async function run(action: Promise<ActionResult>) {
     setBusy(true);
-    setProblem('');
-    try {
-      const result = await action;
-      if (!result.ok) setProblem(result.message);
-    } catch {
-      setProblem('That didn’t work. Please try again.');
-    } finally {
-      setBusy(false);
-    }
+    await app.run(action);
+    setBusy(false);
   }
 
   return (
@@ -26,7 +23,7 @@ export function ProfileStart({ state }: { state: LibraryState }) {
       {state.notice && (
         <Banner kind="notice" onDismiss={() => void run(window.media.dismissNotice())}>{state.notice}</Banner>
       )}
-      {problem && <Banner kind="problem" onDismiss={() => setProblem('')}>{problem}</Banner>}
+      {problem && <Banner kind="problem" onDismiss={dismissProblem}>{problem}</Banner>}
       <form
         className="empty"
         onSubmit={(event) => {
@@ -56,6 +53,19 @@ export function ProfileStart({ state }: { state: LibraryState }) {
                 <li key={profile.id}>
                   <button type="button" disabled={busy} onClick={() => void run(window.media.switchProfile(profile.id))}>
                     {profile.name}
+                  </button>
+                  <button
+                    type="button"
+                    className="plain"
+                    disabled={busy}
+                    aria-label={`More for ${profile.name}`}
+                    title="Rename or delete"
+                    onClick={(event) => {
+                      const place = event.currentTarget.getBoundingClientRect();
+                      showMenu({ label: profile.name, entries: changeEntries(app, profile), x: place.left, y: place.bottom + 2 });
+                    }}
+                  >
+                    <Icon name="more" />
                   </button>
                 </li>
               ))}

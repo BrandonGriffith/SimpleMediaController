@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
 import type { ActionResult, CreateResult, FileList, LibraryState, PlaylistPlace, ProfileInfo, Theme } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
-import { backUp, openDatabase } from './database.ts';
+import { backUp, backupFile, backupsIn, openDatabase, restoreBackup } from './database.ts';
 import { Library } from './library.ts';
 import { openWith } from './open-with.ts';
 import { Profiles } from './profiles.ts';
@@ -333,10 +333,14 @@ function changeProfiles(work: () => unknown): Promise<ActionResult> {
   return result;
 }
 
-async function openProfile(info: ProfileInfo): Promise<void> {
-  await closeProfile();
+/**
+ * Opens the new library before the open one is closed, so a profile that can't be opened leaves the user where they were.
+ * After a restore, the scan doesn't back up: today's backup may be the one that was restored, or the one to go back to.
+ */
+async function openProfile(info: ProfileInfo, backUpAfterScan = true): Promise<void> {
   const folder = profiles.folderOf(info.id);
   const opened = openDatabase(path.join(folder, 'library.db'), profiles.backupsOf(info.id));
+  await closeProfile();
   const library = new Library(opened.db);
   const thumbnails = new Thumbnails(path.join(folder, 'thumbnails'));
   const profile: OpenProfile = {
@@ -353,11 +357,18 @@ async function openProfile(info: ProfileInfo): Promise<void> {
   profiles.setLast(info.id);
   nativeTheme.themeSource = currentTheme();
   announce();
-  void scanning(profile, () => library.rescan()).then(() => open === profile && tryBackUp(profile));
+  void scanning(profile, () => library.rescan()).then(() => backUpAfterScan && open === profile && tryBackUp(profile));
+}
+
+/** For when there is nowhere to go back to: the page then asks for a profile and shows why. */
+async function openOrExplain(info: ProfileInfo, backUpAfterScan = true): Promise<void> {
+  await openProfile(info, backUpAfterScan).catch((error: Error) => {
+    notice = `The profile “${info.name}” could not be opened: ${error.message}`;
+  });
 }
 
 /** Stops everything working on the profile before its library is closed. */
-async function closeProfile(): Promise<void> {
+async function closeProfile(backUpFirst = true): Promise<void> {
   const profile = open;
   if (!profile) return;
   open = null;
@@ -365,7 +376,7 @@ async function closeProfile(): Promise<void> {
   await profile.watcher.close();
   await profile.library.close();
   await profile.thumbnails.close();
-  tryBackUp(profile);
+  if (backUpFirst) tryBackUp(profile);
   profile.db.close();
 }
 
@@ -392,7 +403,23 @@ handle('delete-profile', (id: number) =>
     } finally {
       // Another profile, or the same one if it could not be deleted. With none left, the page asks for a new one.
       const next = wasOpen ? profiles.last() : null;
-      if (next) await openProfile(next);
+      if (next) await openOrExplain(next);
+    }
+  }),
+);
+
+handle('list-backups', () => backupsIn(profiles.backupsOf(current().info.id)));
+handle('restore-backup', (date: string) =>
+  changeProfiles(async () => {
+    const { info } = current();
+    const backup = backupFile(profiles.backupsOf(info.id), date);
+    // Not backed up first: that would replace today's backup, which may be the one asked for.
+    await closeProfile(false);
+    try {
+      restoreBackup(path.join(profiles.folderOf(info.id), 'library.db'), backup);
+    } finally {
+      // The restored library, or the one from before if it could not be restored.
+      await openOrExplain(info, false);
     }
   }),
 );
@@ -534,9 +561,7 @@ if (!app.requestSingleInstanceLock()) {
       const last = profiles.last();
       if (last) {
         // A profile that can't be opened mustn't stop the app: the others can still be used.
-        await openProfile(last).catch((error: Error) => {
-          notice = `The profile “${last.name}” could not be opened: ${error.message}`;
-        });
+        await openOrExplain(last);
       }
       app.on('will-quit', () => {
         closing = true;

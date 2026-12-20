@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, copyFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { BackupInfo } from '../shared/types.ts';
 
 const KEEP_BACKUPS = 14;
 const BACKUP_NAME = /^library \d{4}-\d{2}-\d{2}\.db$/;
@@ -141,6 +142,38 @@ function restoreNewest(file: string, backupFolder: string): string | null {
     }
   }
   return null;
+}
+
+/** Newest first. */
+export function backupsIn(backupFolder: string): BackupInfo[] {
+  return listBackups(backupFolder).map((name) => ({
+    date: name.slice('library '.length, -'.db'.length),
+    savedAt: statSync(path.join(backupFolder, name)).mtimeMs,
+  }));
+}
+
+/** The backup of that day. The date comes from the page, so it is checked before it becomes part of a path. */
+export function backupFile(backupFolder: string, date: unknown): string {
+  const name = `library ${date}.db`;
+  if (typeof date !== 'string' || !BACKUP_NAME.test(name) || !existsSync(path.join(backupFolder, name))) {
+    throw new Error('That backup no longer exists.');
+  }
+  return path.join(backupFolder, name);
+}
+
+/** Puts a backup in place of the library, which must be closed. Nothing changes unless the backup is good. */
+export function restoreBackup(file: string, backup: string): void {
+  const copy = `${file}.restoring`;
+  try {
+    copyFileSync(backup, copy);
+    openChecked(copy).close();
+  } catch (error) {
+    rmSync(copy, { force: true });
+    throw new Error(`That backup can’t be used: ${(error as Error).message}`);
+  }
+  // A leftover journal would be applied to the restored file.
+  rmSync(`${file}-journal`, { force: true });
+  renameSync(copy, file);
 }
 
 export interface OpenedDatabase {
