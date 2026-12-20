@@ -6,7 +6,7 @@ import { MediaList } from './MediaList.tsx';
 import type { MenuEntry } from './Menu.tsx';
 import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
 import { SameAsDialog } from './SameAsDialog.tsx';
-import { UnsupportedDialog } from './UnsupportedDialog.tsx';
+import { SkippedDialog } from './SkippedDialog.tsx';
 import {
   arrange, chosenIn, count, formatDate, formatDay, formatTime, gapBeside, groupPlays, isAvailable, moveEntries, naturalSort, NOTHING, placesOf, playlistIn,
   rowsIn, rowsOf, SORT_LABELS, sortGroup, sortKeys, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
@@ -17,7 +17,7 @@ const EMPTY: Record<keyof typeof VIEW_TITLES | 'playlist', [title: string, hint:
   music: ['No music yet', 'Music in your folders shows up here.'],
   videos: ['No videos yet', 'Videos in your folders show up here.'],
   favorites: ['No favorites yet', 'Click the star beside a song or video to keep it here.'],
-  recent: ['Nothing here yet', 'The newest music and videos in your folders show up here.'],
+  recent: ['Nothing here yet', 'Music and videos added in the last 30 days show up here.'],
   history: ['Nothing opened yet', 'Songs and videos you open from this app are listed here.'],
   playlist: ['This playlist is empty', 'Right-click a song or video and choose Add to playlist.'],
 };
@@ -48,6 +48,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   const wide = useMemo(() => rows.length > 0 && rows.every((row) => row.item.kind === 'video'), [rows]);
   const byDay = view === 'history' && sort.key === 'opened';
   const searching = words.trim() !== '';
+  const skipped = state.unsupported.count + state.unreadable.count;
   const [openLists, setOpenLists] = useState<ReadonlySet<number>>(new Set());
   // A search looks for single files, so then they are listed one by one.
   const lines = useMemo(() => (byDay && !searching ? groupPlays(shown, openLists) : shown), [byDay, searching, shown, openLists]);
@@ -338,14 +339,9 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
               </button>
             </>
           )}
-          {state.unsupported.count > 0 && group !== 'history' && group !== 'playlist' && view !== 'favorites' && (
-            <button
-              className="link"
-              title="Show which files"
-              aria-haspopup="dialog"
-              onClick={() => showDialog(<UnsupportedDialog />)}
-            >
-              {count(state.unsupported.count, 'file')} skipped
+          {skipped > 0 && group !== 'history' && group !== 'playlist' && view !== 'favorites' && (
+            <button className="link" title="Show which ones" aria-haspopup="dialog" onClick={() => showDialog(<SkippedDialog />)}>
+              {count(skipped, 'file')} skipped
             </button>
           )}
           {playlist && !canMove && rows.length > 1 && chosen.length < 2 && (

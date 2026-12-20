@@ -48,7 +48,11 @@ function itemsById(items: readonly LibraryItem[]): Map<number, LibraryItem> {
   return map;
 }
 
-export function rowsIn(state: LibraryState, view: ViewId): Row[] {
+/** How long something counts as recently added. */
+export const RECENT_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function rowsIn(state: LibraryState, view: ViewId, now = Date.now()): Row[] {
   const itemRows = (keep: (item: LibraryItem) => boolean) => state.items.filter(keep).map((item) => ({ key: item.id, item }));
   const row = (key: number, itemId: number, more?: Partial<Row>): Row[] => {
     const item = itemsById(state.items).get(itemId);
@@ -56,8 +60,9 @@ export function rowsIn(state: LibraryState, view: ViewId): Row[] {
   };
   switch (view) {
     case 'all':
-    case 'recent':
       return itemRows((item) => item.availability !== 'gone');
+    case 'recent':
+      return itemRows((item) => item.availability !== 'gone' && now - item.addedAt < RECENT_DAYS * DAY_MS);
     case 'music':
       return itemRows((item) => item.availability !== 'gone' && item.kind === 'music');
     case 'videos':

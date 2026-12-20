@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -293,6 +294,29 @@ test('names media files it doesn’t list', async () => {
   expect(library.unsupported()).toEqual({ count: 1, paths: [at('E', 'Music', 'Books', 'story.aax')] });
   await library.removeFolder(folder);
   expect(library.unsupported().count).toBe(0);
+});
+
+test('names files and folders Windows won’t let it read, until they can be read', async () => {
+  await organized();
+  const locked = at('E', 'Music', 'locked.wav');
+  const folder = at('E', 'Music', 'Private');
+  await put(locked, wav(7));
+  await put(path.join(folder, 'inner.wav'), wav(8));
+  const deny = (target: string, rights: string) => execFileSync('icacls', [target, '/deny', `${os.userInfo().username}:${rights}`]);
+  const allow = (target: string) => execFileSync('icacls', [target, '/remove:d', os.userInfo().username]);
+  deny(locked, '(R)');
+  deny(folder, '(OI)(CI)(R)');
+  try {
+    await library.rescan();
+    expect(library.unreadable()).toEqual({ count: 2, paths: [locked, folder] });
+    expect(titles()).not.toContain('locked');
+  } finally {
+    allow(locked);
+    allow(folder);
+  }
+  await library.rescan();
+  expect(library.unreadable().count).toBe(0);
+  expect(titles()).toEqual(expect.arrayContaining(['locked', 'inner']));
 });
 
 test('a different file under an old name is a new item, and the old one is remembered', async () => {
@@ -817,12 +841,16 @@ test('half of a file that was saved as an item is cleared away once the rest arr
   await organized();
   const file = at('E', 'Music', 'slow.wav');
   await put(file, wav(9, 5).subarray(0, 9000));
+  const forgotten: number[] = [];
+  library.onForgotten = (ids) => forgotten.push(...ids);
   await library.rescan();
   const half = find('slow')!.id;
   await put(file, wav(9, 5));
   await library.rescan();
   expect(find('slow')!.id).toBeGreaterThan(half);
   expect([count('items'), count('locations'), count('fingerprints')]).toEqual([4, 4, 4]);
+  // So its small picture can be deleted too.
+  expect(forgotten).toEqual([half]);
 });
 
 test('replaced files are kept if a playlist, the history or another copy needs them', async () => {
