@@ -1,0 +1,173 @@
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, copyFileSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const VERSION = 1;
+const KEEP_BACKUPS = 14;
+const BACKUP_NAME = /^library \d{4}-\d{2}-\d{2}\.db$/;
+
+const SCHEMA = `
+  CREATE TABLE items (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT,
+    album TEXT,
+    duration REAL,
+    file_name TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    added_at INTEGER NOT NULL
+  );
+  -- An item keeps its old fingerprints when its tags are edited, so older copies still match.
+  CREATE TABLE fingerprints (
+    fingerprint TEXT PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE
+  );
+  CREATE TABLE folders (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL COLLATE NOCASE,
+    volume TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    online INTEGER NOT NULL DEFAULT 1,
+    -- Two drives can take turns using one letter, so a path alone isn't enough.
+    UNIQUE (path, volume)
+  );
+  CREATE TABLE locations (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    relative_path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    modified_ms INTEGER NOT NULL,
+    present INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (folder_id, relative_path)
+  );
+  CREATE INDEX locations_by_item ON locations(item_id);
+  CREATE TABLE playlists (id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE TABLE playlist_items (
+    id INTEGER PRIMARY KEY,
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL
+  );
+  CREATE TABLE history (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    opened_at INTEGER NOT NULL
+  );
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+
+export function transaction<Result>(db: DatabaseSync, work: () => Result): Result {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+class DamagedError extends Error {}
+
+/** SQLITE_CORRUPT and SQLITE_NOTADB. Anything else, such as a locked file, is not damage. */
+function isDamage(error: unknown): boolean {
+  if (error instanceof DamagedError) return true;
+  const code = (error as { errcode?: number }).errcode;
+  return code !== undefined && [11, 26].includes(code & 0xff);
+}
+
+function openChecked(file: string, create = false): DatabaseSync {
+  const db = new DatabaseSync(file);
+  try {
+    const check = db.prepare('PRAGMA integrity_check(1)').get() as { integrity_check: string };
+    if (check.integrity_check !== 'ok') throw new DamagedError(check.integrity_check);
+    db.exec('PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;');
+    const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
+    if (version > VERSION) throw new Error('This library was saved by a newer version of the app.');
+    if (version === 0) {
+      // An emptied file looks like a brand new one. Only a file we are creating may be empty.
+      if (!create) throw new DamagedError('The library is empty.');
+      transaction(db, () => {
+        db.exec(SCHEMA);
+        db.exec(`PRAGMA user_version = ${VERSION}`);
+      });
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function listBackups(backupFolder: string): string[] {
+  if (!existsSync(backupFolder)) return [];
+  return readdirSync(backupFolder).filter((name) => BACKUP_NAME.test(name)).sort().reverse();
+}
+
+/** Copies the newest good backup into place. Returns its date, or null if there is none. */
+function restoreNewest(file: string, backupFolder: string): string | null {
+  for (const name of listBackups(backupFolder)) {
+    const copy = `${file}.restoring`;
+    try {
+      copyFileSync(path.join(backupFolder, name), copy);
+      openChecked(copy).close();
+      renameSync(copy, file);
+      return name.slice('library '.length, -'.db'.length);
+    } catch {
+      rmSync(copy, { force: true });
+    }
+  }
+  return null;
+}
+
+export interface OpenedDatabase {
+  db: DatabaseSync;
+  notice: string | null;
+}
+
+function setAside(file: string): void {
+  const aside = file.replace(/\.db$/, ` damaged ${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+  // The journal goes too: SQLite would apply a leftover one to whatever file takes this name.
+  for (const suffix of ['', '-journal']) if (existsSync(file + suffix)) renameSync(file + suffix, aside + suffix);
+}
+
+/** Opens the library. A damaged file is set aside, never overwritten, and the newest good backup is used. */
+export function openDatabase(file: string, backupFolder: string): OpenedDatabase {
+  mkdirSync(path.dirname(file), { recursive: true });
+  if (!existsSync(file)) {
+    setAside(file);
+    const date = restoreNewest(file, backupFolder);
+    const notice = date ? `The library file was missing, so the backup from ${date} was restored.` : null;
+    return { db: openChecked(file, !date), notice };
+  }
+  try {
+    return { db: openChecked(file), notice: null };
+  } catch (error) {
+    if (!isDamage(error)) throw error;
+  }
+  setAside(file);
+  const date = restoreNewest(file, backupFolder);
+  const notice = date
+    ? `The library file was damaged, so the backup from ${date} was restored. The damaged file was kept.`
+    : 'The library file was damaged and there was no backup, so a new one was started. The damaged file was kept.';
+  return { db: openChecked(file, !date), notice };
+}
+
+/** One backup per day; today's is replaced. An empty library never replaces anything. */
+export function backUp(db: DatabaseSync, backupFolder: string, now = new Date()): boolean {
+  const { count } = db.prepare('SELECT count(*) AS count FROM folders').get() as { count: number };
+  if (count === 0) return false;
+  mkdirSync(backupFolder, { recursive: true });
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  const target = path.join(backupFolder, `library ${day}.db`);
+  const partial = `${target}.partial`;
+  rmSync(partial, { force: true });
+  db.prepare('VACUUM INTO ?').run(partial);
+  renameSync(partial, target);
+  for (const old of listBackups(backupFolder).slice(KEEP_BACKUPS)) rmSync(path.join(backupFolder, old));
+  return true;
+}
