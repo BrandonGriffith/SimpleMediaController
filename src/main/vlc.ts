@@ -7,13 +7,23 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-/** Addresses are written as file:// links, so any character in a name survives. */
-export function buildPlaylist(paths: string[]): string {
+/**
+ * Addresses are written as file:// links, so any character in a name survives.
+ * A playlist the user keeps has plain paths instead, which more players understand.
+ * Windows names can't hold line breaks, so a path can't break the file.
+ */
+export function buildPlaylist(paths: string[], plainPaths = false): string {
   const lines = paths.flatMap((file) => [
     `#EXTINF:-1,${path.basename(file, path.extname(file)).replace(/[\r\n]+/g, ' ')}`,
-    pathToFileURL(file).href,
+    plainPaths ? file : pathToFileURL(file).href,
   ]);
-  return ['#EXTM3U', ...lines, ''].join('\n');
+  return ['#EXTM3U', ...lines, ''].join(plainPaths ? '\r\n' : '\n');
+}
+
+/** A file name made from a playlist's name, without the characters Windows doesn't allow. */
+export function playlistFileName(name: string): string {
+  const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
+  return `${safe || 'Playlist'}.m3u8`;
 }
 
 async function exists(file: string): Promise<boolean> {

@@ -16,6 +16,7 @@ const api: AppApi = {
   playList: (itemIds, shuffle) => ipcRenderer.invoke('play-list', itemIds, shuffle),
   setFavorite: (itemIds, favorite) => ipcRenderer.invoke('set-favorite', itemIds, favorite),
   createPlaylist: (name, itemIds) => ipcRenderer.invoke('create-playlist', name, itemIds),
+  savePlaylistFile: (playlistId) => ipcRenderer.invoke('save-playlist-file', playlistId),
   renamePlaylist: (playlistId, name) => ipcRenderer.invoke('rename-playlist', playlistId, name),
   deletePlaylist: (playlistId) => ipcRenderer.invoke('delete-playlist', playlistId),
   addToPlaylist: (playlistId, itemIds) => ipcRenderer.invoke('add-to-playlist', playlistId, itemIds),

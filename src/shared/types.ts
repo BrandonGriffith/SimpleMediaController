@@ -112,6 +112,8 @@ export type UndoResult = { ok: true; undo: number } | { ok: false; message: stri
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
 export type CreateResult = { ok: true; id: number } | { ok: false; message: string };
+/** saved is null when the user changed their mind. left counts songs or videos that couldn't be reached. */
+export type SaveResult = { ok: true; saved: number | null; left: number } | { ok: false; message: string };
 
 /**
  * What the page can ask the app to do. Every change is followed by a new state through onStateChanged.
@@ -139,6 +141,8 @@ export interface AppApi {
   setFavorite(itemIds: number[], favorite: boolean): Promise<ActionResult>;
 
   createPlaylist(name: string, itemIds: number[]): Promise<CreateResult>;
+  /** Writes the playlist to an .m3u8 file the user chooses, for other players. */
+  savePlaylistFile(playlistId: number): Promise<SaveResult>;
   renamePlaylist(playlistId: number, name: string): Promise<ActionResult>;
   deletePlaylist(playlistId: number): Promise<UndoResult>;
   addToPlaylist(playlistId: number, itemIds: number[]): Promise<ActionResult>;

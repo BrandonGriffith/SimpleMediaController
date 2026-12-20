@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 const root = path.resolve(import.meta.dirname, '..');
 const base = mkdtempSync(path.join(os.tmpdir(), 'smc-check-'));
 const data = path.join(base, 'data');
+const savedList = path.join(base, 'saved.m3u8');
 /** The first profile's library. */
 const libraryFile = path.join(data, 'profiles', '1', 'library.db');
 const small = path.join(base, 'small');
@@ -52,6 +53,8 @@ async function launch(folder) {
       ...process.env,
       SMC_DATA_DIR: data,
       SMC_TEST_FOLDER: folder,
+      // Where "Save as playlist file" writes, as there is no save window to answer.
+      SMC_TEST_SAVE_TO: savedList,
       // Looks for drives, and whether today's backup is due, every two seconds.
       SMC_TEST_CHECK_MS: '2000',
       // Ends at once, so no player opens.
@@ -227,6 +230,27 @@ async function checkSmallLibrary() {
   check('deleting a playlist can be undone', deleted && putBack.id === mix.id && putBack.name === 'Mix' &&
     putBack.entries.map((entry) => entry.itemId).join() === ids.join(), putBack);
   await app.click(sidebar('Mix'));
+
+  // Saving a playlist as a file, and the total time
+  await app.run(`${sidebar('Mix')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 200 }))`);
+  const menu = await app.run(`[...document.querySelectorAll('[role=menuitem]')].map((each) => each.textContent.trim()).join('|')`);
+  check('a playlist can be played from the sidebar', menu.startsWith('Play|Shuffle|Save as playlist file'), menu);
+  await app.click(button('Save as playlist file'));
+  const wrote = await app.until(() => existsSync(savedList), 3000);
+  const savedLines = wrote ? readFileSync(savedList, 'utf8').split('\r\n').filter((line) => line && !line.startsWith('#')) : [];
+  check('a playlist can be saved as a file', savedLines.length === 4 && savedLines.every((line, at) => line === path.join(small, `song ${at + 1}.wav`)), savedLines);
+  const info = await app.run(`document.querySelector('.amount').textContent`);
+  check('the total time is shown', /^4 items, 1 min$/.test(info), info);
+  const twin = await app.run(`window.media.createPlaylist(' MIX ', [])`);
+  check('two playlists can’t have one name', !twin.ok && twin.message.includes('already a playlist called “Mix”'), twin);
+
+  // F5 looks for changes, and doesn't reload the page
+  await app.run(`window.stayed = true; window.media.onStateChanged((update) => JSON.stringify(update).includes('"scanning":true') && (window.scanned = true))`);
+  await app.click(`document.querySelector('#row-1')`);
+  await app.press('F5', 'F5', 116);
+  const looked = await app.until(() => app.run('window.scanned === true'), 3000);
+  check('F5 looks for changes without reloading', looked && (await app.run('window.stayed === true')), looked);
+  await app.until(async () => !(await app.state()).scanning);
 
   // Hidden files and the numbers in the sidebar
   await app.run(`window.media.setFavorite([${ids[0]}, ${ids[3]}], true)`);

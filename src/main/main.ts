@@ -1,11 +1,11 @@
 import { rmSync } from 'node:fs';
-import { access, stat } from 'node:fs/promises';
+import { access, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
-import type { ActionResult, CreateResult, FileList, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
+import type { ActionResult, CreateResult, SaveResult, FileList, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
 import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
 import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy } from './database.ts';
@@ -14,7 +14,7 @@ import { openWith } from './open-with.ts';
 import { pathOf } from './address.ts';
 import { Profiles } from './profiles.ts';
 import { Thumbnails } from './thumbnails.ts';
-import { findVlc, playPlaylist, shuffled } from './vlc.ts';
+import { buildPlaylist, findVlc, playlistFileName, playPlaylist, shuffled } from './vlc.ts';
 import { FolderWatcher } from './watch.ts';
 import { readPlace } from './window-place.ts';
 import { zoomFor } from './zoom.ts';
@@ -207,7 +207,7 @@ function handle<Args extends unknown[], Result>(channel: string, action: (...arg
   });
 }
 
-const failed = (message: string): ActionResult => ({ ok: false, message });
+const failed = (message: string): { ok: false; message: string } => ({ ok: false, message });
 
 handle('get-state', (): FullState => {
   const state = currentState();
@@ -339,6 +339,36 @@ handle('create-playlist', (name: string, itemIds: number[]): CreateResult => {
   let id = 0;
   const result = change(() => (id = current().library.createPlaylist(name, itemIds)), () => itemIds);
   return result.ok ? { ok: true, id } : result;
+});
+handle('save-playlist-file', async (playlistId: number): Promise<SaveResult> => {
+  const profile = current();
+  let contents: { name: string; itemIds: number[] };
+  try {
+    contents = profile.library.playlistContents(playlistId);
+  } catch (error) {
+    return failed((error as Error).message);
+  }
+  // Automated checks can't use the Windows save window, so they name a file instead.
+  let file = testData ? process.env.SMC_TEST_SAVE_TO : undefined;
+  if (!file) {
+    const choice = await dialog.showSaveDialog(mainWindow!, {
+      title: `Save ${contents.name} as a playlist file`,
+      defaultPath: path.join(app.getPath('music'), playlistFileName(contents.name)),
+      filters: [{ name: 'Playlist', extensions: ['m3u8'] }],
+    });
+    if (choice.canceled || !choice.filePath) return { ok: true, saved: null, left: 0 };
+    file = choice.filePath;
+  }
+  const files = await profile.library.findCopies(contents.itemIds, () => stillOpen(profile));
+  if (!stillOpen(profile)) return { ok: true, saved: null, left: 0 };
+  const found = files.filter((each): each is string => each !== null);
+  if (found.length === 0) return failed('None of the songs or videos in that playlist can be reached right now, so nothing was saved.');
+  try {
+    await writeFile(file, buildPlaylist(found, true), 'utf8');
+  } catch (error) {
+    return failed(`The playlist file could not be saved: ${(error as NodeJS.ErrnoException).code ?? 'unknown problem'}.`);
+  }
+  return { ok: true, saved: found.length, left: files.length - found.length };
 });
 handle('rename-playlist', (id: number, name: string) => change(() => current().library.renamePlaylist(id, name), NONE_CHANGED));
 handle('delete-playlist', (id: number) => {

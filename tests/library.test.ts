@@ -686,6 +686,24 @@ test('copies of many items are found at once, in the order asked', async () => {
   expect(await library.findCopies([one], () => false)).toEqual([null]);
 });
 
+test('two playlists can’t share a name, whatever the capitals', async () => {
+  await organized();
+  const best = library.createPlaylist('Best', []);
+  expect(() => library.createPlaylist(' BEST ', [])).toThrow('already a playlist called “Best”');
+  const other = library.createPlaylist('Other', []);
+  expect(() => library.renamePlaylist(other, 'best')).toThrow('already a playlist called “Best”');
+  library.renamePlaylist(best, 'BEST');
+  expect(library.playlists().map((each) => each.name)).toContain('BEST');
+});
+
+test('a playlist is read in order for saving, and a missing one is refused', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  const mix = library.createPlaylist('Saved', [two, one, two]);
+  expect(library.playlistContents(mix)).toEqual({ name: 'Saved', itemIds: [two, one, two] });
+  expect(() => library.playlistContents(9999)).toThrow('no longer exists');
+});
+
 test('a deleted playlist comes back as it was, under its old number if it is free', async () => {
   const { playlist } = await organized();
   const before = entriesOf(playlist).map((entry) => entry.itemId);
