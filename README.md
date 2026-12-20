@@ -6,16 +6,18 @@ It doesn't play anything itself: files open in their normal Windows program, and
 
 ## Status
 
-In progress. Adding and removing folders, favorites and opening files work. Search, thumbnails and playlist screens come next. See [PLAN.md](PLAN.md).
+The first version is built: library views with search and sorting, thumbnails, favorites, playlists, history, and folders that update by themselves. See [PLAN.md](PLAN.md) for how it works and what may come later.
 
 ## Running it
 
-Needs Windows and Node.js 22.22 or newer.
+Needs Windows and Node.js 22.22 or newer. Playlists need VLC or another player. With `ffmpeg` and `ffprobe` on the PATH, videos also get pictures; without them, they get plain icons.
 
 ```
 npm ci
 npm start
 ```
+
+After that, you can also double-click `Start Simple Media Controller.bat`.
 
 Install scripts are turned off in `.npmrc`, so `npm ci` doesn't fetch Electron's program file. PLAN.md explains how that download is handled.
 

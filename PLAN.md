@@ -1,6 +1,6 @@
 # Simple Media Controller: plan
 
-Written 2026-12-19. Steps 1 and 2 are built and tested; step 3 is next. Start the app with `npm start`; run the tests with `npm test`.
+Written 2026-12-19. All six steps are built and tested with made-up files. Not tried yet: the user's own files, the Windows folder picker and "Open with" windows, and unplugging a real drive. Start the app with `Start Simple Media Controller.bat` or `npm start`; run the tests with `npm test`.
 
 ## What it does
 
@@ -70,6 +70,8 @@ Forgetting an item for good is always a separate, deliberate action with a confi
 | Video thumbnails | `ffmpeg` | Already on this PC. If it's ever missing, the app still works, with plain icons instead |
 | Folder watching | `chokidar`, plus a rescan at startup | The rescan catches changes made while the app was closed |
 
+Windows may refuse "Safely remove" for a USB drive while the app is watching a folder on it. Closing the app lets go of the drive.
+
 Scanning runs in the background, so the window stays responsive and files appear as they are found. Long lists only draw the rows on screen.
 
 ### Packages
@@ -82,7 +84,7 @@ Scanning runs in the background, so the window stays responsive and files appear
 
 The user's decision (2026-12-19): use the database built into Electron, and don't install a separate one. Tested in Electron 45.6.1: SQLite 3.54.1 and its text search both work.
 
-Everything is in one file in `SimpleMediaController Data` in the user's home folder, outside the project so it can't end up on GitHub:
+The library is one file in `SimpleMediaController Data` in the user's home folder, outside the project so it can't end up on GitHub:
 
 - `items`: kind, title, artist, album, length, favorite
 - `fingerprints`: every fingerprint an item has had, so copies from before a tag edit still match
@@ -91,6 +93,8 @@ Everything is in one file in `SimpleMediaController Data` in the user's home fol
 - `settings`: such as whether unavailable files are hidden
 - `playlists` and `playlist_items` (with order)
 - `history`: item, when it was opened
+
+The small pictures are beside it in `thumbnails`. They aren't backed up, because the app can make them again. Forgetting an item deletes its picture.
 
 Safeguards:
 
@@ -126,7 +130,7 @@ Each step ends with something you can open and try.
 3. **Browse and open.** Library views, search, thumbnails, double-click to open.
 4. **Organize.** Favorites, playlists and playing them, history, and the greyed-out or hidden setting.
 5. **Make it solid.** Folder watching, offline drives, a test with a few thousand generated files (the user expects a couple hundred at most).
-6. **Easy start.** A desktop file you double-click that runs `npm start` for you, like the TaskKeeper one. No installer and no packaged program.
+6. **Easy start.** A desktop file you double-click that runs `npm start` for you, like the TaskKeeper one. It is `Start Simple Media Controller.bat` in the project folder, with a shortcut on the Desktop. No installer and no packaged program.
 
 ## First version is done when
 
