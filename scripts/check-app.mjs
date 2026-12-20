@@ -240,6 +240,39 @@ async function checkSmallLibrary() {
   check('the sidebar number matches what is shown', rows === 1 && /\D1$/.test(label.trim()), { label, rows });
   await app.until(async () => !(await app.state()).scanning);
 
+  // Forgetting a file that is gone asks nothing, and can be undone.
+  await app.run('window.media.setHideUnavailable(false)');
+  const goneRow = `[...document.querySelectorAll('[id^=row-]')].find((row) => row.textContent.includes('song 4'))`;
+  await app.until(() => app.run(`Boolean(${goneRow})`), 3000);
+  await app.run(`${goneRow}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 200 }))`);
+  await app.click(button('Forget'));
+  const forgotten = await app.until(async () => !(await app.state()).items.some((item) => item.id === ids[3]), 3000);
+  await app.click(button('Undo'));
+  const remembered = await app.until(async () => (await app.state()).items.find((item) => item.id === ids[3])?.favorite === true, 3000);
+  check('forgetting a file can be undone', forgotten && remembered);
+  await app.run('window.media.setHideUnavailable(true)');
+
+  // Enter with several rows chosen plays them as a list.
+  await app.click(sidebar('All'));
+  await app.until(async () => (await app.run(rowsShown)) === 3, 3000);
+  await app.click(`document.querySelector('#row-0')`);
+  await app.press('a', 'KeyA', 65, 2);
+  const listsBefore = (await app.state()).history.length;
+  await app.press('Enter', 'Enter', 13);
+  const playedChosen = await app.until(async () => {
+    const { history } = await app.state();
+    return history.length === listsBefore + 1 && history[0].itemIds.length === 3;
+  }, 5000);
+  check('Enter with several rows chosen plays them as one list', playedChosen, (await app.state()).history[0]);
+  await app.press('Escape', 'Escape', 27);
+
+  // Searching by the name of the folder the files are in
+  await app.click(`document.querySelector('input[type=search]')`);
+  await app.send('Input.insertText', { text: path.basename(small) });
+  const byFolder = await app.until(async () => (await app.run(rowsShown)) === 3, 3000);
+  check('searching finds files by the name of their folder', byFolder, await app.run(rowsShown));
+  await app.press('Escape', 'Escape', 27);
+
   // Files that aren't media
   await app.run(`window.scans = 0; window.media.onStateChanged((state) => { if (state.scanning) window.scans += 1; })`);
   writeFileSync(path.join(small, 'notes.txt'), 'made up');

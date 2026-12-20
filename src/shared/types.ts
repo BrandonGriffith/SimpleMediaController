@@ -19,6 +19,8 @@ export interface LibraryItem {
   availability: Availability;
   /** Milliseconds since 1970, as are all times here. */
   addedAt: number;
+  /** The folders its files are in, one per line, starting with the name of the folder that was added. */
+  folders: string;
 }
 
 export interface LibraryFolder {
@@ -151,7 +153,7 @@ export interface AppApi {
   undo(token: number): Promise<ActionResult>;
 
   /** Permanently forgets items that are gone, including their favorites, playlist places and history. */
-  forgetItems(itemIds: number[]): Promise<ActionResult>;
+  forgetItems(itemIds: number[]): Promise<UndoResult>;
   /** "This is the same as...": gives everything remembered about an unavailable item to one that is available. */
   linkItems(unavailableItemId: number, availableItemId: number): Promise<ActionResult>;
 

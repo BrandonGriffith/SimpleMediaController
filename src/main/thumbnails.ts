@@ -35,6 +35,8 @@ export class Thumbnails {
   private readonly stop = new AbortController();
   private readonly waiting: (() => void)[] = [];
   private running = 0;
+  /** The pictures saved for each item. The folder is read once, as reading it after every picture made adds up. */
+  private saved: Promise<Map<number, Set<string>>> | null = null;
 
   constructor(folder: string) {
     this.folder = folder;
@@ -55,7 +57,22 @@ export class Thumbnails {
 
   /** Deletes the pictures of items that no longer exist. */
   async forget(ids: number[]): Promise<void> {
-    for (const id of ids) await this.removeOlder(id, '');
+    await Promise.all(ids.map((id) => this.removeOlder(id, '')));
+  }
+
+  private pictures(): Promise<Map<number, Set<string>>> {
+    this.saved ??= readdir(this.folder).then(
+      (names) => {
+        const byItem = new Map<number, Set<string>>();
+        for (const name of names) {
+          const id = /^(\d+)-.*\.jpg$/.exec(name)?.[1];
+          if (id) byItem.set(Number(id), (byItem.get(Number(id)) ?? new Set()).add(name));
+        }
+        return byItem;
+      },
+      () => new Map(),
+    );
+    return this.saved;
   }
 
   /** Stops making pictures, and waits until none is being saved. */
@@ -84,7 +101,10 @@ export class Thumbnails {
       const partial = path.join(this.folder, `${key}.partial`);
       await writeFile(partial, jpeg);
       await rename(partial, picture);
-      await this.removeOlder(item.id, path.basename(picture));
+      const saved = await this.pictures();
+      const name = path.basename(picture);
+      saved.set(item.id, (saved.get(item.id) ?? new Set()).add(name));
+      await this.removeOlder(item.id, name);
       return picture;
     } finally {
       // Hands this place straight to the next in line, if there is one.
@@ -95,8 +115,11 @@ export class Thumbnails {
   }
 
   private async removeOlder(id: number, current: string): Promise<void> {
-    const names = await readdir(this.folder).catch(() => []);
-    const older = names.filter((name) => name !== current && name.startsWith(`${id}-`) && name.endsWith('.jpg'));
+    const saved = await this.pictures();
+    const older = [...(saved.get(id) ?? [])].filter((name) => name !== current);
+    if (older.length === 0) return;
+    for (const name of older) saved.get(id)!.delete(name);
+    if (saved.get(id)!.size === 0) saved.delete(id);
     await Promise.all(older.map((name) => rm(path.join(this.folder, name), { force: true }).catch(() => {})));
   }
 
