@@ -128,13 +128,13 @@ const searchTexts = new WeakMap<LibraryItem, string>();
 function searchText(item: LibraryItem): string {
   let text = searchTexts.get(item);
   if (text === undefined) {
-    text = plain([item.title, item.artist, item.album, item.fileName].filter(Boolean).join('\n'));
+    text = plain([item.title, item.artist, item.album, item.fileName, item.folders].filter(Boolean).join('\n'));
     searchTexts.set(item, text);
   }
   return text;
 }
 
-/** Every word must be somewhere in the title, artist, album or file name. */
+/** Every word must be somewhere in the title, artist, album, file name or the names of its folders. */
 export function matcher(search: string): (item: LibraryItem) => boolean {
   const words = plain(search).split(/\s+/).filter(Boolean);
   return (item) => words.every((word) => searchText(item).includes(word));

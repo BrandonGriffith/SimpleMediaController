@@ -1,7 +1,7 @@
 import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue as SQLValue } from 'node:sqlite';
 import type {
   Availability,
   HistoryEntry,
@@ -47,6 +47,7 @@ interface ItemRow {
   favorite: number;
   added_at: number;
   online: number | null;
+  paths: string | null;
 }
 interface FreshFile {
   file: FoundFile;
@@ -75,6 +76,18 @@ export interface DeletedPlaylist {
   itemIds: number[];
 }
 
+type Row = Record<string, SQLValue>;
+
+/** Everything that was remembered about forgotten items, row by row. */
+export interface ForgottenItems {
+  items: Row[];
+  fingerprints: Row[];
+  sketches: Row[];
+  locations: Row[];
+  playlistItems: Row[];
+  history: HistoryLine[];
+}
+
 /** One row of the history table. */
 export interface HistoryLine {
   id: number;
@@ -97,6 +110,20 @@ const isThere = (file: string) => access(file).then(() => true, () => false);
 async function isAsListed(full: string, file: FoundFile): Promise<boolean> {
   const { size, mtimeMs } = await stat(full);
   return size === file.size && Math.trunc(mtimeMs) === file.modifiedMs;
+}
+
+/**
+ * The names of the folders an item's files are in, from the folder that was added down, for searching.
+ * Many files have no tags, and only their folders say who and what they are.
+ */
+function foldersOf(paths: string | null): string {
+  const names = new Set<string>();
+  for (const line of paths?.split('\n') ?? []) {
+    const [folder = '', relative = ''] = line.split('|');
+    const below = path.win32.dirname(relative);
+    names.add([path.win32.basename(folder), ...(below === '.' ? [] : [below])].filter(Boolean).join('\\'));
+  }
+  return [...names].join('\n');
 }
 
 const availabilityOf = (online: number | null): Availability =>
@@ -123,7 +150,8 @@ function checkName(name: unknown): string {
  */
 export class Library {
   /** Called each time a scan has saved some files. */
-  onProgress: (() => void) | null = null;
+  /** Called each time a scan has saved some files, with the items it touched. Without them, any item may have changed. */
+  onProgress: ((changed?: number[]) => void) | null = null;
   private readonly order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   private queue: Promise<unknown> = Promise.resolve();
   private closed = false;
@@ -278,18 +306,25 @@ export class Library {
     };
 
     const seen = new Set<string>();
+    const back: number[] = [];
+    let everything = false;
     transaction(this.db, () => {
       // The drive may have had this letter before. This scan covers the same files, so one entry is enough.
-      this.db.prepare('DELETE FROM folders WHERE path = ? AND volume = ? AND id <> ?').run(base, folder.volume, folderId);
+      const merged = this.db.prepare('DELETE FROM folders WHERE path = ? AND volume = ? AND id <> ?').run(base, folder.volume, folderId);
       this.db.prepare('UPDATE folders SET path = ?, online = 1 WHERE id = ?').run(base, folderId);
-      const markPresent = this.db.prepare('UPDATE locations SET present = 1 WHERE id = ?');
+      // Every file of a folder that was offline, or of the folder it replaced, may look different now.
+      everything = merged.changes > 0 || folder.online === 0;
+      const markPresent = this.db.prepare('UPDATE locations SET present = 1 WHERE id = ? AND present = 0');
       for (const file of found.files) {
         if (!unchanged(file)) continue;
         const key = file.relativePath.toLowerCase();
         seen.add(key);
-        markPresent.run(known.get(key)!.id);
+        const location = known.get(key)!;
+        if (markPresent.run(location.id).changes > 0) back.push(location.item_id);
       }
     });
+    if (everything) this.onProgress?.();
+    else if (back.length > 0) this.onProgress?.(back);
 
     const listedAt = Date.now();
     // A time far in the future says nothing about when the file was changed.
@@ -327,9 +362,9 @@ export class Library {
       );
       if (signal.aborted) return;
       if (fresh.length === 0) continue;
-      this.saveFiles(folderId, fresh, known);
+      const touched = this.saveFiles(folderId, fresh, known);
       for (const { file } of fresh) seen.add(file.relativePath.toLowerCase());
-      this.onProgress?.();
+      this.onProgress?.(touched);
       if (signal.aborted) return;
     }
 
@@ -407,7 +442,9 @@ export class Library {
     this.unsettled.set(folderId, { tries: tries + 1, timer: timer.unref() });
   }
 
-  private saveFiles(folderId: number, files: FreshFile[], known: Map<string, LocationRow>): void {
+  /** Answers the items it added or changed, and the ones whose file now belongs to another. */
+  private saveFiles(folderId: number, files: FreshFile[], known: Map<string, LocationRow>): number[] {
+    const touched = new Set<number>();
     transaction(this.db, () => {
       // Looked up again because items can be forgotten or linked while files are being read.
       // By path, because SQLite gives the row numbers of deleted locations to new ones.
@@ -424,12 +461,15 @@ export class Library {
         const before =
           name === undefined ? undefined : (locationAt.get(folderId, name) as { id: number; item_id: number } | undefined);
         const itemId = this.identify(fresh, before?.item_id);
+        touched.add(itemId);
+        if (before) touched.add(before.item_id);
         if (before && before.item_id !== itemId) this.replaced.add(before.item_id);
         const values = [itemId, file.relativePath, file.size, file.modifiedMs];
         if (before) updateLocation.run(...values, before.id);
         else addLocation.run(...values, folderId);
       }
     });
+    return [...touched];
   }
 
   /** Finds the item a file belongs to, or creates one. */
@@ -503,7 +543,9 @@ export class Library {
       .prepare(
         `SELECT * FROM (
            SELECT items.*, (SELECT max(f.online) FROM locations l JOIN folders f ON f.id = l.folder_id
-                            WHERE l.item_id = items.id AND l.present = 1 AND f.active = 1) AS online
+                            WHERE l.item_id = items.id AND l.present = 1 AND f.active = 1) AS online,
+                  (SELECT group_concat(f.path || '|' || l.relative_path, char(10)) FROM locations l
+                     JOIN folders f ON f.id = l.folder_id WHERE l.item_id = items.id AND f.active = 1) AS paths
            FROM items ${only ? 'WHERE items.id IN (SELECT value FROM json_each(?))' : ''}
          ) AS shown
          WHERE shown.online IS NOT NULL OR shown.favorite = 1
@@ -523,6 +565,7 @@ export class Library {
         favorite: row.favorite === 1,
         availability: availabilityOf(row.online),
         addedAt: row.added_at,
+        folders: foldersOf(row.paths),
       })));
   }
 
@@ -568,14 +611,61 @@ export class Library {
   }
 
   /** Permanently forgets items that are gone, with their favorites, playlist places and history. All or none. */
-  forgetItems(itemIds: number[]): void {
-    const ids = new Set(checkIds(itemIds));
-    transaction(this.db, () => {
-      const forget = this.db.prepare('DELETE FROM items WHERE id = ?');
+  /** Answers everything that was remembered about them, for restoreForgotten. */
+  forgetItems(itemIds: number[]): ForgottenItems {
+    const ids = [...new Set(checkIds(itemIds))];
+    return transaction(this.db, () => {
       for (const id of ids) {
         if (this.look(id).availability !== 'gone') throw new Error('Only items that are gone can be forgotten.');
-        forget.run(id);
       }
+      const list = JSON.stringify(ids);
+      const rowsOf = (table: string, column = 'item_id') =>
+        this.db.prepare(`SELECT * FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?)) ORDER BY rowid`).all(list) as Row[];
+      const saved: ForgottenItems = {
+        items: rowsOf('items', 'id'),
+        fingerprints: rowsOf('fingerprints'),
+        sketches: rowsOf('sketches'),
+        locations: rowsOf('locations'),
+        playlistItems: rowsOf('playlist_items'),
+        history: rowsOf('history') as unknown as HistoryLine[],
+      };
+      this.db.prepare('DELETE FROM items WHERE id IN (SELECT value FROM json_each(?))').run(list);
+      return saved;
+    });
+  }
+
+  /**
+   * Undoes forgetItems. Whatever has changed since stays as it is: a file another item has now, a playlist or a
+   * folder that was removed meanwhile.
+   */
+  restoreForgotten(saved: ForgottenItems): void {
+    transaction(this.db, () => {
+      const put = (table: string, rows: Row[], keep: (row: Row) => boolean = () => true, without?: string) => {
+        for (const row of rows.filter(keep)) {
+          const columns = Object.keys(row).filter((column) => column !== without);
+          this.db
+            .prepare(`INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+            .run(...columns.map((column) => row[column]!));
+        }
+      };
+      const there = (table: string) => {
+        const find = this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`);
+        return (id: SQLValue) => find.get(id) !== undefined;
+      };
+      put('items', saved.items);
+      put('fingerprints', saved.fingerprints);
+      put('sketches', saved.sketches);
+      // Row numbers of locations aren't used anywhere else, and a new one may have taken the old number.
+      const folder = there('folders');
+      put('locations', saved.locations, (row) => folder(row.folder_id!), 'id');
+      const playlist = there('playlists');
+      const entry = there('playlist_items');
+      for (const row of saved.playlistItems.filter((each) => playlist(each.playlist_id!))) {
+        put('playlist_items', [row], () => true, entry(row.id!) ? 'id' : undefined);
+      }
+      // Back in their places among the lines that are still there.
+      const now = this.db.prepare('SELECT id, item_id, opened_at, play FROM history').all() as unknown as HistoryLine[];
+      this.rewriteHistory([[...now, ...saved.history].sort((a, b) => a.id - b.id)]);
     });
   }
 
@@ -692,21 +782,27 @@ export class Library {
   restoreHistory(cleared: HistoryLine[]): void {
     transaction(this.db, () => {
       const since = this.db.prepare('SELECT id, item_id, opened_at, play FROM history ORDER BY id').all() as unknown as HistoryLine[];
-      this.db.prepare('DELETE FROM history').run();
-      const add = this.db.prepare('INSERT INTO history (item_id, opened_at, play) VALUES (?, ?, ?) RETURNING id');
-      for (const lines of [cleared, since]) {
-        const renumbered = new Map<number, number>();
-        for (const line of lines) {
-          if (!this.exists(line.item_id)) continue;
-          const first = line.play === null ? undefined : renumbered.get(line.play);
-          const { id } = add.get(line.item_id, line.opened_at, first ?? null) as { id: number };
-          renumbered.set(line.id, id);
-          // The list's first line is gone, so this one starts it now.
-          if (line.play !== null && first === undefined) renumbered.set(line.play, id);
-        }
-      }
-      this.trimHistory();
+      // Lines opened since the history was cleared may have the old numbers again, so each group keeps its own.
+      this.rewriteHistory([cleared, since]);
     });
+  }
+
+  /** Writes the history again from these groups of lines, oldest first. */
+  private rewriteHistory(groups: HistoryLine[][]): void {
+    this.db.prepare('DELETE FROM history').run();
+    const add = this.db.prepare('INSERT INTO history (item_id, opened_at, play) VALUES (?, ?, ?) RETURNING id');
+    for (const lines of groups) {
+      const renumbered = new Map<number, number>();
+      for (const line of lines) {
+        if (!this.exists(line.item_id)) continue;
+        const first = line.play === null ? undefined : renumbered.get(line.play);
+        const { id } = add.get(line.item_id, line.opened_at, first ?? null) as { id: number };
+        renumbered.set(line.id, id);
+        // The list's first line is gone, so this one starts it now.
+        if (line.play !== null && first === undefined) renumbered.set(line.play, id);
+      }
+    }
+    this.trimHistory();
   }
 
   private trimHistory(): void {

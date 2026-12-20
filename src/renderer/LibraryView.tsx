@@ -1,6 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from './app-context.ts';
-import { Confirm } from './Dialog.tsx';
 import { Icon } from './Icons.tsx';
 import { withUndo } from './undo.ts';
 import { MediaList } from './MediaList.tsx';
@@ -94,6 +93,13 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     setStarting(false);
   }
 
+  /** Several chosen rows are played as a list, in the order shown, as one would open many files at once. */
+  function openRow(row: Row) {
+    if (row.list) toggleList(row);
+    else if (chosen.length > 1 && selection.keys.has(row.key)) void play(false);
+    else void run(window.media.openItem(row.item.id));
+  }
+
   const clearHistory = () => withUndo(app, window.media.clearHistory(), 'Cleared the history', 'Put the history back');
 
   function toggleList(row: Row) {
@@ -137,17 +143,10 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     });
   }
 
-  function askToForget(targets: Row[]) {
+  function forget(targets: Row[]) {
     const ids = itemIds(targets);
     const what = ids.length === 1 ? `“${targets[0]!.item.title}”` : count(ids.length);
-    showDialog(
-      <Confirm title={`Forget ${what} for good?`} confirm="Forget for good" onConfirm={() => run(window.media.forgetItems(ids))}>
-        <p>
-          {ids.length === 1 ? 'Its' : 'Their'} favorites, playlist places and history will be lost. This can’t be undone.
-        </p>
-        <p>If the media file still exists somewhere, it isn’t touched.</p>
-      </Confirm>,
-    );
+    void withUndo(app, window.media.forgetItems(ids), `Forgot ${what}`, `Put back ${what}`);
   }
 
   function openMenu(row: Row, x: number, y: number) {
@@ -189,7 +188,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     const canForget = targets.every((each) => each.item.availability === 'gone');
     if (canLink || canForget) entries.push(null);
     if (canLink) entries.push({ label: 'This is the same as…', action: () => showDialog(<SameAsDialog item={item} />) });
-    if (canForget) entries.push({ label: 'Forget for good…', danger: true, action: () => askToForget(targets) });
+    if (canForget) entries.push({ label: 'Forget', danger: true, action: () => forget(targets) });
     showMenu({ label: single ? item.title : `${targets.length} selected`, entries, x, y });
   }
 
@@ -388,7 +387,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
           whenOf={whenOf}
           selection={selection}
           onSelection={setSelection}
-          onOpen={(row) => (row.list ? toggleList(row) : void run(window.media.openItem(row.item.id)))}
+          onOpen={openRow}
           onFavorite={(row) => {
             const value = !rowsOf(row).every((each) => each.item.favorite);
             void favorite(selection.keys.has(row.key) ? chosen : rowsOf(row), value);

@@ -36,7 +36,7 @@ Each item gets a **fingerprint**: its size plus a hash of 16 small samples sprea
 
 Known limit: if a file is both moved **and** changed (for example, converted to another format) while the app isn't watching, it looks new. A "this is the same as..." button lets you link the two by hand.
 
-Forgetting an item for good is always a separate, deliberate action with a confirmation.
+Forgetting an item is always a separate, deliberate action. It can be undone straight after, like removing a folder or deleting a playlist.
 
 ## Features
 

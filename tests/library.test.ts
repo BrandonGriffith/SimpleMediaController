@@ -756,6 +756,61 @@ test('only items that are gone can be forgotten, all or none', async () => {
   expect(playlistNow(playlist)).toEqual(['three: available']);
 });
 
+test('forgetting can be undone, and leaves alone what changed meanwhile', async () => {
+  const { folder, two, playlist } = await organized();
+  const one = find('one')!.id;
+  library.recordOpened([one, two]);
+  library.recordOpened(one);
+  const historyBefore = library.history();
+  await rm(at('E', 'Music', 'two.wav'));
+  await library.rescan();
+  const counts = () => ['items', 'locations', 'fingerprints', 'sketches', 'playlist_items', 'history'].map(count);
+  const before = counts();
+
+  const saved = library.forgetItems([two]);
+  expect(byId(two)).toBeUndefined();
+  library.restoreForgotten(saved);
+  expect(counts()).toEqual(before);
+  expect(byId(two)).toMatchObject({ favorite: true, availability: 'gone' });
+  expect(playlistNow(playlist)).toEqual(['three: available', 'two: gone', 'one: available']);
+  expect(library.history()).toEqual(historyBefore.map((entry, at) => ({ ...entry, id: library.history()[at]!.id })));
+
+  // The playlist and the folder were removed since: the rest still comes back.
+  const again = library.forgetItems([two]);
+  library.deletePlaylist(playlist);
+  await library.removeFolder(folder);
+  library.restoreForgotten(again);
+  expect(byId(two)).toMatchObject({ favorite: true, availability: 'gone' });
+  // Only its places in the playlist that is still there came back.
+  expect(library.playlists().map((each) => [each.name, each.entries.length])).toEqual([['Earlier', 5]]);
+});
+
+test('an item names the folders its files are in, for searching', async () => {
+  await put(at('E', 'Music', 'Beatles', 'Abbey Road', '01.wav'), wav(5));
+  await put(at('E', 'Music', 'loose.wav'), wav(6));
+  await library.addFolder(at('E', 'Music'));
+  expect(find('01')!.folders).toBe(path.join('Music', 'Beatles', 'Abbey Road'));
+  expect(find('loose')!.folders).toBe('Music');
+});
+
+test('a scan says which items it saved', async () => {
+  for (const [seed, name] of ['one', 'two'].entries()) await put(at('E', 'Music', `${name}.wav`), wav(seed + 1));
+  const told: (number[] | undefined)[] = [];
+  library.onProgress = (changed) => told.push(changed);
+  await library.addFolder(at('E', 'Music'));
+  expect(told.flatMap((ids) => ids ?? []).sort()).toEqual(library.items().map((item) => item.id).sort());
+  expect(told.every(Array.isArray)).toBe(true);
+
+  // A drive that comes back changes every item on it.
+  told.length = 0;
+  plugged.clear();
+  await library.checkDrives();
+  plugged.set('E', 'drive-one');
+  await library.checkDrives();
+  expect(told).toContain(undefined);
+  library.onProgress = null;
+});
+
 test('linking gives everything remembered to the available item', async () => {
   const { two, playlist } = await organized();
   const original = await readFile(at('E', 'Music', 'two.wav'));

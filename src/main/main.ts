@@ -9,7 +9,7 @@ import type { ActionResult, CreateResult, FileList, LibraryItem, LibraryState, P
 import { Crashes } from './crashes.ts';
 import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
 import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy } from './database.ts';
-import { Library, type DeletedPlaylist, type HistoryLine } from './library.ts';
+import { Library, type DeletedPlaylist, type ForgottenItems, type HistoryLine } from './library.ts';
 import { openWith } from './open-with.ts';
 import { Profiles } from './profiles.ts';
 import { Thumbnails } from './thumbnails.ts';
@@ -110,10 +110,16 @@ function announce(changed?: number[]) {
 }
 
 /** A scan reports often. Sending the whole library each time would slow the window down. */
-function announceSoon() {
+/** The items changed since the last update, or null if any may have changed. */
+let progressed: Set<number> | null = new Set();
+function announceSoon(changed?: number[]) {
+  if (!changed) progressed = null;
+  else for (const id of changed) progressed?.add(id);
   progressTimer ??= setTimeout(() => {
     progressTimer = null;
-    announce();
+    const ids = progressed;
+    progressed = new Set();
+    announce(ids ? [...ids] : undefined);
   }, 500);
 }
 
@@ -364,10 +370,22 @@ handle('clear-history', () => {
  * Only the latest can be undone, as only its message is on screen. It belongs to the profile it was done in.
  * An undo may answer an ActionResult, to say it didn't work.
  */
-let undoable: { token: number; profile: OpenProfile; undo: () => unknown } | null = null;
-function offerUndo(undo: () => unknown, profile = current()): UndoResult {
-  undoable = { token: (undoable?.token ?? 0) + 1, profile, undo };
+/** Tokens are never used twice, so an old Undo button can't undo something newer. */
+let lastToken = 0;
+let undoable: { token: number; profile: OpenProfile; undo: () => unknown; dropped?: () => unknown } | null = null;
+/** `dropped` runs once it can no longer be undone: another change took its place, or its profile was closed. */
+function offerUndo(undo: () => unknown, profile = current(), dropped?: () => unknown): UndoResult {
+  const before = undoable;
+  undoable = { token: (before?.token ?? lastToken) + 1, profile, undo, ...(dropped && { dropped }) };
+  lastToken = undoable.token;
+  void before?.dropped?.();
   return { ok: true, undo: undoable.token };
+}
+async function dropUndo(profile: OpenProfile): Promise<void> {
+  if (undoable?.profile !== profile) return;
+  const { dropped } = undoable;
+  undoable = null;
+  await dropped?.();
 }
 handle('undo', async (token: number): Promise<ActionResult> => {
   if (!undoable || undoable.token !== token || !stillOpen(undoable.profile)) return failed('That can no longer be undone.');
@@ -382,13 +400,15 @@ handle('undo', async (token: number): Promise<ActionResult> => {
     return failed((error as Error).message);
   }
 });
-handle('forget-items', (itemIds: number[]) =>
-  change(() => {
-    const { library, thumbnails } = current();
-    library.forgetItems(itemIds);
-    void thumbnails.forget(itemIds);
-  }),
-);
+handle('forget-items', (itemIds: number[]) => {
+  const profile = current();
+  let saved: ForgottenItems | null = null;
+  const result = change(() => (saved = profile.library.forgetItems(itemIds)), () => itemIds);
+  if (!result.ok) return result;
+  const ids = saved!.items.map((row) => row.id as number);
+  // The pictures are kept until it can no longer be undone.
+  return offerUndo(() => profile.library.restoreForgotten(saved!), profile, () => profile.thumbnails.forget(ids));
+});
 handle('link-items', (from: number, to: number) =>
   change(() => {
     const { library, thumbnails } = current();
@@ -487,6 +507,7 @@ async function closeProfile(backUpFirst = true): Promise<void> {
   notice = null;
   await profile.watcher.close();
   await profile.library.close();
+  await dropUndo(profile);
   await profile.thumbnails.close();
   if (backUpFirst) tryBackUp(profile);
   profile.db.close();

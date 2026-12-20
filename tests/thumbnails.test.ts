@@ -99,6 +99,13 @@ describe.skipIf(!ffmpeg)('with ffmpeg', () => {
     expect(await readdir(cache)).toEqual(['22-1.jpg']);
   });
 
+  test('finds pictures saved before it started, reading the folder only once', async () => {
+    await mkdir(cache, { recursive: true });
+    for (const name of ['3-5.jpg', '33-5.jpg', '4-1.jpg', 'notes.txt']) await writeFile(path.join(cache, name), 'x');
+    await thumbnails.forget([3, 4]);
+    expect((await readdir(cache)).sort()).toEqual(['33-5.jpg', 'notes.txt']);
+  });
+
   test('handles many requests at once, also for the same item', async () => {
     const file = path.join(media, 'song.mp3');
     await writeFile(file, 'x');

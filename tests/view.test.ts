@@ -7,8 +7,14 @@ import {
 
 const item = (id: number, more: Partial<LibraryItem> = {}): LibraryItem => ({
   id, kind: 'music', title: `Song ${id}`, artist: null, album: null, duration: null, fileName: `${id}.mp3`, size: id * 1000,
-  favorite: false, availability: 'available', addedAt: id, ...more,
+  favorite: false, availability: 'available', addedAt: id, folders: '', ...more,
 });
+test('search also looks at the names of the folders a file is in', () => {
+  const untagged = item(1, { title: '01 Track', folders: 'Music\\Beatles\\Abbey Road' });
+  expect(matcher('beatles abbey')(untagged)).toBe(true);
+  expect(matcher('stones')(untagged)).toBe(false);
+});
+
 const library = (more: Partial<LibraryState> = {}): LibraryState => ({
   profile: { id: 1, name: 'Mine' }, profiles: [{ id: 1, name: 'Mine' }],
   folders: [], items: [], playlists: [], history: [], scanning: false, notice: null, unsupported: { count: 0, paths: [] }, unreadable: { count: 0, paths: [] },
