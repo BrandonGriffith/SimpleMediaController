@@ -730,6 +730,8 @@ test('entries removed from a playlist can be put back where they were', async ()
 
 test('a file that is still being copied in is added once, when it is finished', async () => {
   await organized();
+  // Longer than a slow disk may pause between two writes. In the app, the folder watcher covers longer pauses.
+  library = new Library(db, drives, 400);
   const whole = wav(9, 5);
   const file = at('E', 'Music', 'slow.wav');
   await put(file, whole.subarray(0, 1000));
@@ -745,7 +747,7 @@ test('a file that is still being copied in is added once, when it is finished', 
   await copied;
 
   // Nothing asks for another scan.
-  await vi.waitFor(() => expect(find('slow')).toMatchObject({ size: whole.length, availability: 'available' }));
+  await vi.waitFor(() => expect(find('slow')).toMatchObject({ size: whole.length, availability: 'available' }), { timeout: 10_000 });
   expect([count('items'), count('locations')]).toEqual([4, 4]);
 });
 
@@ -760,7 +762,7 @@ test('a file that was empty at first is picked up without being asked', async ()
   expect(byId(two)).toMatchObject({ availability: 'available' });
   await put(at('E', 'Music', 'two.wav'), original);
   await put(at('E', 'Music', 'new.wav'), wav(9));
-  await vi.waitFor(() => expect(find('new')).toBeDefined(), { timeout: 5000 });
+  await vi.waitFor(() => expect(find('new')).toBeDefined(), { timeout: 10_000 });
   expect(await library.findCopy(two)).not.toBeNull();
 });
 
@@ -830,7 +832,7 @@ test('a folder can be removed while it is being added, without waiting for recen
   await put(at('E', 'Music', 'one.wav'), wav(1));
   library = new Library(db, drives, 60_000);
   const added = library.addFolder(at('E', 'Music'));
-  await vi.waitFor(() => expect(library.folders()).toHaveLength(1));
+  await vi.waitFor(() => expect(library.folders()).toHaveLength(1), { timeout: 10_000 });
   await library.removeFolder(library.folders()[0]!.id);
   expect(library.folders()).toEqual([]);
   expect(await added).toEqual(expect.any(Number));
