@@ -1,7 +1,7 @@
 import { memo, useState } from 'react';
 import type { LibraryItem } from '../shared/types.ts';
 import { Icon } from './Icons.tsx';
-import { formatDuration, formatSize, UNAVAILABLE, type Row } from './view.ts';
+import { count, formatDuration, formatSize, UNAVAILABLE, type Row } from './view.ts';
 
 // Pictures already known to be missing, so scrolling back doesn't ask again.
 const missing = new Set<string>();
@@ -41,11 +41,58 @@ export interface MediaRowProps {
 }
 
 /** Clicks and keys are handled by MediaList, which finds the row by data-index. */
-export const MediaRow = memo(function MediaRow({ row: { item }, index, selected, current, when, tile }: MediaRowProps) {
+export const MediaRow = memo(function MediaRow(props: MediaRowProps) {
+  return props.row.list ? <ListRow {...props} list={props.row.list} /> : <FileRow {...props} />;
+});
+
+/** One line for a whole list that was played. */
+function ListRow({ row: { item }, list, index, selected, current, when, tile }: MediaRowProps & { list: NonNullable<Row['list']> }) {
+  const title = `Played ${count(list.rows.length)}`;
+  const names = list.rows.slice(0, 5).map((row) => row.item.title).join(', ');
+  const className = `${tile ? 'tile' : 'row'}${selected ? ' selected' : ''}${current ? ' current' : ''}`;
+  const shared = {
+    id: `row-${index}`, className, 'aria-selected': selected, 'aria-expanded': list.open, 'aria-label': `${title}: ${names}`, 'data-index': index,
+  };
+  const button = (action: 'list' | 'more', icon: 'right' | 'open' | 'more', label: string) => (
+    <button className={`plain ${action}`} tabIndex={-1} data-action={action} aria-label={label} title={label}>
+      <Icon name={icon} />
+    </button>
+  );
+  const toggle = button('list', list.open ? 'open' : 'right', list.open ? 'Hide files' : 'Show files');
+  const more = button('more', 'more', 'More');
+
+  if (tile) {
+    return (
+      <div {...shared} role="gridcell">
+        <div className="tile-picture">
+          <Picture item={item} />
+          <span className="length">{count(list.rows.length)}</span>
+          {toggle}
+          {more}
+        </div>
+        <span className="title" title={names}>{title}</span>
+        <span className="detail">{when}</span>
+      </div>
+    );
+  }
+  return (
+    <div {...shared} role="row">
+      <div role="gridcell"><span className="picture"><Icon name="playlist" /></span></div>
+      <div role="gridcell" className="names">
+        <span className="title">{title}</span>
+        <span className="detail" title={names}>{names}</span>
+      </div>
+      {when && <div role="gridcell" className="number when">{when}</div>}
+      <div role="gridcell" className="row-actions">{toggle}{more}</div>
+    </div>
+  );
+}
+
+function FileRow({ row: { item, inside }, index, selected, current, when, tile }: MediaRowProps) {
   const status = item.availability === 'available' ? '' : UNAVAILABLE[item.availability];
   const kind = item.kind === 'music' ? 'Music' : 'Video';
   const duration = formatDuration(item.duration);
-  const className = `${tile ? 'tile' : 'row'}${selected ? ' selected' : ''}${current ? ' current' : ''}${status ? ' unavailable' : ''}`;
+  const className = `${tile ? 'tile' : 'row'}${selected ? ' selected' : ''}${current ? ' current' : ''}${status ? ' unavailable' : ''}${inside ? ' inside' : ''}`;
   const name = [item.title, item.artist, status].filter(Boolean).join(', ');
   const star = (
     <button
@@ -102,4 +149,4 @@ export const MediaRow = memo(function MediaRow({ row: { item }, index, selected,
       <div role="gridcell" className="row-actions">{star}{more}</div>
     </div>
   );
-});
+}

@@ -242,6 +242,7 @@ export function MediaList(props: MediaListProps) {
         scroller.current!.focus({ preventScroll: true });
         if (!row) onSelection(NOTHING);
         else if (button?.dataset.action === 'favorite') props.onFavorite(row);
+        else if (button?.dataset.action === 'list') props.onOpen(row);
         else if (button) {
           const box = button.getBoundingClientRect();
           openMenu(index, box.left, box.bottom + 2);

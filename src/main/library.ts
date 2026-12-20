@@ -11,12 +11,14 @@ import type {
   Playlist,
   PlaylistEntry,
   PlaylistPlace,
+  UnsupportedFiles,
 } from '../shared/types.ts';
 import { transaction } from './database.ts';
 import { readDetails, type Details } from './details.ts';
 import { windowsDrives, type Drives } from './drives.ts';
 import { fingerprint } from './fingerprint.ts';
 import { scanFolder, type FolderScan, type FoundFile } from './scan.ts';
+import { sameContent, sketch } from './sketch.ts';
 
 interface FolderRow {
   id: number;
@@ -49,17 +51,22 @@ interface ItemRow {
 interface FreshFile {
   file: FoundFile;
   print: string;
+  sketch: Buffer;
   details: Details;
 }
 
-/** A tag edit leaves the length alone. A different song almost never has the same one. */
+/** A tag edit leaves the length alone. A file that was cut short or is still being copied in has another. */
 const SAME_LENGTH_SECONDS = 0.1;
 const READ_AT_ONCE = 4;
 const SAVE_AT_ONCE = 25;
 /** A file changed more recently than this may still be being copied in. */
 const SETTLE_MS = 1500;
 const LONGEST_RETRY_MS = 15_000;
+/** A list that was played counts as one. */
 const HISTORY_SHOWN = 500;
+/** Keeps the history from slowing everything down when long lists are played often. */
+const HISTORY_ROWS = 20_000;
+const UNSUPPORTED_SHOWN = 200;
 const LONGEST_NAME = 200;
 
 /** For each item: 1 if a copy can be opened now, 0 if its only copies are offline. Items that are gone have no row. */
@@ -106,6 +113,8 @@ export class Library {
   private readonly unsettled = new Map<number, { tries: number; timer: NodeJS.Timeout }>();
   /** Items whose file now has other contents. */
   private readonly replaced = new Set<number>();
+  /** Per folder, as of its last scan. */
+  private readonly unsupportedIn = new Map<number, string[]>();
 
   constructor(
     private readonly db: DatabaseSync,
@@ -215,6 +224,7 @@ export class Library {
       return;
     }
 
+    this.unsupportedIn.set(folderId, found.unsupported);
     const known = new Map(
       (this.db.prepare('SELECT * FROM locations WHERE folder_id = ?').all(folderId) as unknown as LocationRow[]).map(
         (location) => [location.relative_path.toLowerCase(), location],
@@ -262,7 +272,7 @@ export class Library {
             const full = path.join(base, file.relativePath);
             try {
               const read = (await isAsListed(full, file))
-                ? { file, print: await fingerprint(full), details: await readDetails(full) }
+                ? { file, print: await fingerprint(full), sketch: await sketch(full, file.kind), details: await readDetails(full) }
                 : null;
               if (read && (await isAsListed(full, file))) fresh.push(read);
               else unsettled.push(file.relativePath);
@@ -292,7 +302,34 @@ export class Library {
       // A replaced item may turn out to be one of the files that could not be read yet.
       if (unsettled.length === 0) this.forgetReplaced();
     });
+    await this.addSketches(folderId, base, found.files.filter(unchanged), signal);
     this.lookAgain(folderId, unsettled.length > 0);
+  }
+
+  /** Files added by an earlier version of the app have no sketch yet. */
+  private async addSketches(folderId: number, base: string, files: FoundFile[], signal: AbortSignal): Promise<void> {
+    const missing = this.db.prepare(
+      `SELECT item_id FROM locations WHERE folder_id = ? AND relative_path = ? COLLATE NOCASE
+         AND item_id NOT IN (SELECT item_id FROM sketches)`,
+    );
+    for (const file of files) {
+      if (signal.aborted) return;
+      if (!missing.get(folderId, file.relativePath)) continue;
+      const full = path.join(base, file.relativePath);
+      try {
+        const made = await sketch(full, file.kind);
+        if (!(await isAsListed(full, file))) continue;
+        // Asked again, because the item can be forgotten or linked meanwhile.
+        const row = missing.get(folderId, file.relativePath) as { item_id: number } | undefined;
+        if (row) this.saveSketch(row.item_id, made);
+      } catch {
+        // The next scan tries again.
+      }
+    }
+  }
+
+  private saveSketch(itemId: number, made: Buffer): void {
+    this.db.prepare('INSERT OR REPLACE INTO sketches (item_id, sketch) VALUES (?, ?)').run(itemId, made);
   }
 
   /** Clears away items, such as half-copied files, that no file or list refers to any more. */
@@ -337,11 +374,12 @@ export class Library {
       const updateLocation = this.db.prepare(
         'UPDATE locations SET item_id = ?, relative_path = ?, size = ?, modified_ms = ?, present = 1 WHERE id = ?',
       );
-      for (const { file, print, details } of files) {
+      for (const fresh of files) {
+        const { file } = fresh;
         const name = known.get(file.relativePath.toLowerCase())?.relative_path;
         const before =
           name === undefined ? undefined : (locationAt.get(folderId, name) as { id: number; item_id: number } | undefined);
-        const itemId = this.identify(file, print, details, before?.item_id);
+        const itemId = this.identify(fresh, before?.item_id);
         if (before && before.item_id !== itemId) this.replaced.add(before.item_id);
         const values = [itemId, file.relativePath, file.size, file.modifiedMs];
         if (before) updateLocation.run(...values, before.id);
@@ -351,7 +389,7 @@ export class Library {
   }
 
   /** Finds the item a file belongs to, or creates one. */
-  private identify(file: FoundFile, print: string, details: Details, itemHereBefore: number | undefined): number {
+  private identify({ file, print, sketch: made, details }: FreshFile, itemHereBefore: number | undefined): number {
     const name = path.basename(file.relativePath);
     const title = details.title ?? path.basename(name, path.extname(name));
     const values = [title, details.artist, details.album, details.duration, name, file.size] as const;
@@ -362,12 +400,12 @@ export class Library {
     let itemId = match?.item_id;
 
     if (itemId === undefined && itemHereBefore !== undefined && details.duration !== null) {
-      const before = this.db.prepare('SELECT duration FROM items WHERE id = ?').get(itemHereBefore) as {
-        duration: number | null;
-      };
-      if (before.duration !== null && Math.abs(before.duration - details.duration) <= SAME_LENGTH_SECONDS) {
-        itemId = itemHereBefore;
-      }
+      const before = this.db
+        .prepare('SELECT duration, sketch FROM items LEFT JOIN sketches ON item_id = items.id WHERE items.id = ?')
+        .get(itemHereBefore) as { duration: number | null; sketch: Uint8Array | null };
+      const sameLength = before.duration !== null && Math.abs(before.duration - details.duration) <= SAME_LENGTH_SECONDS;
+      // Without a sketch there is no telling, and a favorite on the wrong song is worse than one to link by hand.
+      if (sameLength && before.sketch && sameContent(before.sketch, made)) itemId = itemHereBefore;
     }
     if (itemId === undefined) {
       const created = this.db
@@ -383,12 +421,21 @@ export class Library {
         .run(...values, itemId);
     }
     this.db.prepare('INSERT OR IGNORE INTO fingerprints (fingerprint, item_id) VALUES (?, ?)').run(print, itemId);
+    this.saveSketch(itemId, made);
     return itemId;
   }
 
   folders(): LibraryFolder[] {
     const rows = this.db.prepare('SELECT * FROM folders WHERE active = 1 ORDER BY path').all() as unknown as FolderRow[];
     return rows.map((row) => ({ id: row.id, path: row.path, online: row.online === 1 }));
+  }
+
+  unsupported(): UnsupportedFiles {
+    const paths = this.folders()
+      .filter((folder) => folder.online)
+      .flatMap((folder) => (this.unsupportedIn.get(folder.id) ?? []).map((name) => path.join(folder.path, name)));
+    const all = [...new Set(paths)].sort(this.order.compare);
+    return { count: all.length, paths: all.slice(0, UNSUPPORTED_SHOWN) };
   }
 
   /** Everything in the library, plus whatever favorites, playlists and the history shown refer to. */
@@ -399,9 +446,9 @@ export class Library {
          SELECT items.*, reachable.online FROM items LEFT JOIN reachable ON reachable.item_id = items.id
          WHERE reachable.online IS NOT NULL OR favorite = 1
            OR items.id IN (SELECT item_id FROM playlist_items)
-           OR items.id IN (SELECT item_id FROM (SELECT item_id FROM history ORDER BY id DESC LIMIT ?))`,
+           OR items.id IN (SELECT value FROM json_each(?))`,
       )
-      .all(HISTORY_SHOWN) as unknown as ItemRow[];
+      .all(JSON.stringify([...new Set(this.history().flatMap((entry) => entry.itemIds))])) as unknown as ItemRow[];
     return rows
       .map(({ id, kind, title, artist, album, duration, size, ...row }) => ({
         id,
@@ -502,22 +549,31 @@ export class Library {
     const ids = checkIds(Array.isArray(itemIds) ? itemIds : [itemIds]);
     const now = Date.now();
     transaction(this.db, () => {
-      const add = this.db.prepare('INSERT INTO history (item_id, opened_at) VALUES (?, ?)');
+      const add = this.db.prepare('INSERT INTO history (item_id, opened_at, play) VALUES (?, ?, ?) RETURNING id');
+      let play: number | null = null;
       for (const id of ids) {
         this.look(id);
-        add.run(id, now);
+        const added = add.get(id, now, play) as { id: number };
+        play ??= added.id;
       }
     });
   }
 
   /** Newest first. */
   history(limit = HISTORY_SHOWN): HistoryEntry[] {
-    const rows = this.db.prepare('SELECT id, item_id, opened_at FROM history ORDER BY id DESC LIMIT ?').all(limit) as {
-      id: number;
-      item_id: number;
-      opened_at: number;
-    }[];
-    return rows.map((row) => ({ id: row.id, itemId: row.item_id, openedAt: row.opened_at }));
+    const rows = this.db
+      .prepare('SELECT coalesce(play, id) AS play, item_id, opened_at FROM history ORDER BY id DESC LIMIT ?')
+      .all(HISTORY_ROWS) as { play: number; item_id: number; opened_at: number }[];
+    const entries: HistoryEntry[] = [];
+    for (const row of rows) {
+      const last = entries.at(-1);
+      if (last?.id === row.play) last.itemIds.push(row.item_id);
+      else if (entries.length === limit) break;
+      else entries.push({ id: row.play, itemIds: [row.item_id], openedAt: row.opened_at });
+    }
+    // The rows came newest first, so each list was read backwards.
+    for (const entry of entries) entry.itemIds.reverse();
+    return entries;
   }
 
   clearHistory(): void {

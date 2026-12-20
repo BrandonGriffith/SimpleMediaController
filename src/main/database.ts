@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, copyFileSync } 
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const VERSION = 1;
 const KEEP_BACKUPS = 14;
 const BACKUP_NAME = /^library \d{4}-\d{2}-\d{2}\.db$/;
 
@@ -64,6 +63,21 @@ const SCHEMA = `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
+/** The sketch tells a tag edit from another recording. Rows with the same play were played as one list. */
+const SECOND = `
+  CREATE TABLE sketches (
+    item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    sketch BLOB NOT NULL
+  );
+  ALTER TABLE history ADD COLUMN play INTEGER;
+  UPDATE history SET play = list.first
+    FROM (SELECT opened_at, min(id) AS first FROM history GROUP BY opened_at HAVING count(*) > 1) AS list
+    WHERE list.opened_at = history.opened_at;
+`;
+
+/** Each one brings a library from the version before it to the next. Only ever add to the end. */
+const VERSIONS = [SCHEMA, SECOND];
+
 export function transaction<Result>(db: DatabaseSync, work: () => Result): Result {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -92,13 +106,13 @@ function openChecked(file: string, create = false): DatabaseSync {
     if (check.integrity_check !== 'ok') throw new DamagedError(check.integrity_check);
     db.exec('PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL;');
     const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version > VERSION) throw new Error('This library was saved by a newer version of the app.');
-    if (version === 0) {
-      // An emptied file looks like a brand new one. Only a file we are creating may be empty.
-      if (!create) throw new DamagedError('The library is empty.');
+    if (version > VERSIONS.length) throw new Error('This library was saved by a newer version of the app.');
+    // An emptied file looks like a brand new one. Only a file we are creating may be empty.
+    if (version === 0 && !create) throw new DamagedError('The library is empty.');
+    if (version < VERSIONS.length) {
       transaction(db, () => {
-        db.exec(SCHEMA);
-        db.exec(`PRAGMA user_version = ${VERSION}`);
+        for (const step of VERSIONS.slice(version)) db.exec(step);
+        db.exec(`PRAGMA user_version = ${VERSIONS.length}`);
       });
     }
     return db;

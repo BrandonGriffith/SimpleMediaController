@@ -2,8 +2,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
 import type { ActionResult, CreateResult, LibraryState, PlaylistPlace, Theme } from '../shared/types.ts';
+import { Crashes } from './crashes.ts';
 import { backUp, openDatabase } from './database.ts';
 import { Library } from './library.ts';
 import { openWith } from './open-with.ts';
@@ -11,6 +12,7 @@ import { Thumbnails } from './thumbnails.ts';
 import { findVlc, playPlaylist, shuffled } from './vlc.ts';
 import { FolderWatcher } from './watch.ts';
 import { readPlace } from './window-place.ts';
+import { zoomFor } from './zoom.ts';
 
 /** How often to look for drives that were plugged in or removed. */
 const DRIVE_CHECK_MS = 20_000;
@@ -33,6 +35,7 @@ let notice: string | null = null;
 let scans = 0;
 let closing = false;
 let progressTimer: NodeJS.Timeout | null = null;
+const crashes = new Crashes();
 const thumbnails = new Thumbnails(path.join(dataFolder, 'thumbnails'));
 const watcher = new FolderWatcher((folderId) => void scanning(() => library.rescan(folderId)));
 
@@ -47,6 +50,7 @@ function currentState(): LibraryState {
     items: library.items(),
     playlists: library.playlists(),
     history: library.history(),
+    unsupported: library.unsupported(),
     settings: {
       hideUnavailable: library.getSetting('hideUnavailable') === 'yes',
       theme: currentTheme(),
@@ -58,7 +62,8 @@ function currentState(): LibraryState {
 }
 
 function announce() {
-  if (closing) return;
+  // A crashed page can't listen. It asks for everything once it is back.
+  if (closing || mainWindow?.webContents.isCrashed()) return;
   mainWindow?.webContents.send('state-changed', currentState());
 }
 
@@ -295,7 +300,6 @@ async function openWindow() {
     minHeight: 360,
     title: 'Simple Media Controller',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#15171c' : '#ffffff',
-    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(import.meta.dirname, 'preload.cjs'),
       sandbox: true,
@@ -312,9 +316,57 @@ async function openWindow() {
     // Reloading the page counts as navigating too.
     if (event.url !== PAGE_URL) event.preventDefault();
   });
-  await mainWindow.loadURL(PAGE_URL);
+  window.webContents.on('before-input-event', (event, input) => {
+    const level = zoomFor(input, window.webContents.getZoomLevel());
+    if (level === null) return;
+    event.preventDefault();
+    window.webContents.setZoomLevel(level);
+  });
+  window.webContents.on('render-process-gone', (_event, { reason }) => void recover(window, reason));
+  await loadPage(window);
 }
 
+async function loadPage(window: BrowserWindow) {
+  const gone = new Promise<boolean>((done) => window.webContents.once('render-process-gone', () => done(true)));
+  try {
+    await window.loadURL(PAGE_URL);
+  } catch (error) {
+    // A crash while opening is first reported as a failed load, and a moment later as a crash. Then recover() handles it.
+    const crashed = await Promise.race([gone, new Promise<boolean>((done) => setTimeout(done, 1000, false))]);
+    if (!crashed && !closing && !window.isDestroyed()) throw error;
+  }
+}
+
+function couldNotStart(error: Error) {
+  console.error('The app could not start:', error.message);
+  dialog.showErrorBox('Simple Media Controller could not start', error.message);
+  app.exit(1);
+}
+
+/** The page runs in a process of its own. The library is safe here, so the page only has to be loaded again. */
+async function recover(window: BrowserWindow, reason: string) {
+  if (closing || window.isDestroyed() || reason === 'clean-exit') return;
+  console.error('The page stopped working:', reason);
+  if (!crashes.shouldReload()) {
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'error',
+      title: 'Simple Media Controller',
+      message: 'The window keeps crashing.',
+      detail: 'Your library itself is safe. You can try again, or close the app and open it later.',
+      buttons: ['Try again', 'Close the app'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response === 1) return app.quit();
+    crashes.forget();
+  }
+  // Not reload(), which does nothing if the page never finished opening.
+  if (!closing && !window.isDestroyed()) await loadPage(window).catch(couldNotStart);
+}
+
+// Electron's own menu has developer tools in it. Windows copies and pastes without a menu.
+Menu.setApplicationMenu(null);
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
 
 if (!app.requestSingleInstanceLock()) {
@@ -350,9 +402,5 @@ if (!app.requestSingleInstanceLock()) {
       tryBackUp();
       setInterval(() => void checkDrives(), DRIVE_CHECK_MS);
     })
-    .catch((error: Error) => {
-      console.error('The app could not start:', error.message);
-      dialog.showErrorBox('Simple Media Controller could not start', error.message);
-      app.exit(1);
-    });
+    .catch(couldNotStart);
 }

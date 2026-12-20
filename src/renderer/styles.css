@@ -159,6 +159,7 @@ h1 { min-width: 0; overflow: hidden; font-size: 22px; font-weight: 600; line-hei
 .row .length { width: 56px; }
 .row .size { width: 66px; }
 .row-actions { display: flex; }
+.row.inside { margin-left: 30px; }
 .unavailable .picture { opacity: 0.45; }
 .unavailable .title { color: var(--muted); }
 
@@ -177,9 +178,9 @@ h1 { min-width: 0; overflow: hidden; font-size: 22px; font-weight: 600; line-hei
 .tile-picture .length { position: absolute; bottom: 6px; left: 6px; padding: 0 6px; border-radius: 5px; background: rgb(12 14 18 / 0.8); color: #fff; font-size: 12px; line-height: 19px; font-variant-numeric: tabular-nums; }
 .tile-picture button.plain, .tile-picture button.plain:hover { position: absolute; top: 6px; right: 6px; background: rgb(12 14 18 / 0.75); color: #fff; opacity: 0; }
 .tile-picture button.plain:hover { background: rgb(12 14 18 / 0.95); }
-.tile-picture button.star, .tile-picture button.star:hover { right: 38px; }
+.tile-picture button.star, .tile-picture button.star:hover, .tile-picture button.list, .tile-picture button.list:hover { right: 38px; }
 .tile-picture button.star[aria-pressed='true'] { color: #8db6ff; }
-.tile:hover button.plain, .tile.selected button.plain, .tile button.star[aria-pressed='true'] { opacity: 1; }
+.tile:hover button.plain, .tile.selected button.plain, .tile button.star[aria-pressed='true'], .tile button.list { opacity: 1; }
 
 /* Menus */
 .menu-backdrop { position: fixed; z-index: 10; inset: 0; }
@@ -215,6 +216,8 @@ dialog section .hint { margin-top: 6px; font-size: 13px; }
 .candidates label:hover { background: var(--control-hover); }
 .candidates label:has(:checked) { background: var(--selected); }
 .candidates .hint { padding: 10px; }
+.paths { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.paths li { padding: 3px 0; }
 
 /* Less room */
 @container main (max-width: 740px) {

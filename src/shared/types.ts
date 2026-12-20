@@ -43,10 +43,19 @@ export interface Playlist {
   entries: PlaylistEntry[];
 }
 
+/** One file that was opened, or a list that was played. */
 export interface HistoryEntry {
   id: number;
-  itemId: number;
+  /** In the order they were played. */
+  itemIds: number[];
   openedAt: number;
+}
+
+/** Media files in the folders that the app doesn't list. */
+export interface UnsupportedFiles {
+  count: number;
+  /** Full paths, but only the first ones if there are very many. */
+  paths: string[];
 }
 
 export type Theme = 'dark' | 'light' | 'system';
@@ -68,6 +77,7 @@ export interface LibraryState {
   playlists: Playlist[];
   /** Newest first. */
   history: HistoryEntry[];
+  unsupported: UnsupportedFiles;
   settings: Settings;
   scanning: boolean;
   /** Something the user should know, such as a restored backup. */

@@ -133,6 +133,23 @@ test('a missing file is restored, and a leftover journal can’t spoil it', asyn
   expect(existsSync(`${file}-journal`)).toBe(false);
 });
 
+test('a library from the first version is brought up to date and keeps everything', () => {
+  const { db } = start();
+  db.exec(`
+    DROP TABLE sketches;
+    ALTER TABLE history DROP COLUMN play;
+    PRAGMA user_version = 1;
+    INSERT INTO items (id, kind, title, file_name, size, added_at) VALUES (1, 'music', 'a', 'a.mp3', 1, 1), (2, 'music', 'b', 'b.mp3', 1, 1);
+    INSERT INTO history (id, item_id, opened_at) VALUES (1, 1, 5), (2, 1, 9), (3, 2, 9), (4, 2, 12);`);
+  db.close();
+  const { db: after, notice } = start();
+  expect(notice).toBeNull();
+  expect(after.prepare('SELECT id, play FROM history ORDER BY id').all().map((row) => [row.id, row.play])).toEqual([
+    [1, null], [2, 2], [3, 2], [4, null],
+  ]);
+  expect(after.prepare('SELECT count(*) AS n FROM sketches').get()).toEqual({ n: 0 });
+});
+
 test('a library from a newer version is left alone', async () => {
   const { db } = start();
   db.exec('PRAGMA user_version = 99');

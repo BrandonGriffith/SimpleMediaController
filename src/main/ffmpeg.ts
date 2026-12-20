@@ -8,7 +8,8 @@ import path from 'node:path';
  */
 const MEDIA_FORMATS = [
   'mov', 'matroska', 'avi', 'asf', 'flv', 'live_flv', 'mpeg', 'mpegts', 'mpegvideo', 'm4v', 'h264', 'hevc',
-  'mp3', 'flac', 'wav', 'w64', 'ogg', 'aac', 'loas', 'aiff', 'ac3', 'eac3', 'dts', 'ape', 'wv', 'caf',
+  'mp3', 'flac', 'wav', 'w64', 'ogg', 'aac', 'loas', 'aiff', 'ac3', 'eac3', 'dts', 'dtshd', 'ape', 'wv', 'caf',
+  'tta', 'mpc', 'mpc8', 'dsf', 'rm', 'mxf',
 ].join(',');
 const PICTURE_FORMATS = ['jpeg_pipe', 'png_pipe', 'webp_pipe', 'bmp_pipe', 'gif_pipe', 'gif', 'tiff_pipe'].join(',');
 

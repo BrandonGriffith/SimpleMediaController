@@ -40,6 +40,16 @@ test('lists .ts videos but not TypeScript code', async () => {
   expect(await names()).toEqual(['recording.ts']);
 });
 
+test('lists less common kinds, and names the ones it leaves out', async () => {
+  const listed = ['a.m4b', 'a.mka', 'a.ape', 'a.wv', 'a.ogv', 'a.vob', 'a.m2v', 'a.divx', 'a.3g2', 'a.mpe', 'a.asf', 'a.ac3'];
+  for (const name of [...listed, 'book.aax', 'tune.MID']) await put(name);
+  await put('sound.dts', Buffer.from('7ffe800100', 'hex'));
+  await put('board.dts', '/dts-v1/;');
+  const { files, unsupported } = await scanFolder(folder);
+  expect(files.map((file) => file.relativePath).sort()).toEqual([...listed, 'sound.dts'].sort());
+  expect(unsupported.sort()).toEqual(['book.aax', 'tune.MID']);
+});
+
 test('does not follow a link back to the same folder', async () => {
   await put('song.mp3');
   await symlink(folder, path.join(folder, 'loop'), 'junction');

@@ -6,9 +6,10 @@ import { MediaList } from './MediaList.tsx';
 import type { MenuEntry } from './Menu.tsx';
 import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
 import { SameAsDialog } from './SameAsDialog.tsx';
+import { UnsupportedDialog } from './UnsupportedDialog.tsx';
 import {
-  arrange, count, formatDate, formatDay, formatTime, gapBeside, isAvailable, moveEntries, naturalSort, NOTHING, placesOf, playlistIn,
-  rowsIn, SORT_LABELS, sortGroup, sortKeys, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
+  arrange, chosenIn, count, formatDate, formatDay, formatTime, gapBeside, groupPlays, isAvailable, moveEntries, naturalSort, NOTHING, placesOf, playlistIn,
+  rowsIn, rowsOf, SORT_LABELS, sortGroup, sortKeys, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
 } from './view.ts';
 
 const EMPTY: Record<keyof typeof VIEW_TITLES | 'playlist', [title: string, hint: string]> = {
@@ -45,14 +46,18 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   const rows = useMemo(() => rowsIn(state, view), [state, view]);
   const { shown, unavailable } = useMemo(() => arrange(rows, words, sort, hide), [rows, words, sort, hide]);
   const wide = useMemo(() => rows.length > 0 && rows.every((row) => row.item.kind === 'video'), [rows]);
-  // Only what is on screen counts as selected, so nothing out of sight is changed by accident.
-  const chosen = useMemo(() => shown.filter((row) => selection.keys.has(row.key)), [shown, selection.keys]);
-
   const byDay = view === 'history' && sort.key === 'opened';
+  const searching = words.trim() !== '';
+  const [openLists, setOpenLists] = useState<ReadonlySet<number>>(new Set());
+  // A search looks for single files, so then they are listed one by one.
+  const lines = useMemo(() => (byDay && !searching ? groupPlays(shown, openLists) : shown), [byDay, searching, shown, openLists]);
+  // Only what is on screen counts as selected, so nothing out of sight is changed by accident.
+  const chosen = useMemo(() => chosenIn(lines, selection.keys), [lines, selection.keys]);
+
   const headingOf = useMemo(() => {
     const now = Date.now();
     return byDay ? (row: Row) => formatDay(row.openedAt!, now) : undefined;
-  }, [byDay, shown]);
+  }, [byDay, lines]);
   const whenOf = useCallback(
     (row: Row) => {
       if (row.openedAt !== undefined) return byDay ? formatTime(row.openedAt) : `${formatDate(row.openedAt)}, ${formatTime(row.openedAt)}`;
@@ -80,6 +85,12 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     return view === 'history' ? [...new Set(ids)] : ids;
   }, [chosen, shown, view]);
   const play = (shuffle: boolean) => run(window.media.playList(toPlay, shuffle));
+
+  function toggleList(row: Row) {
+    const next = new Set(openLists);
+    if (!next.delete(row.play!)) next.add(row.play!);
+    setOpenLists(next);
+  }
 
   const itemIds = (from: Row[]) => [...new Set(from.map((row) => row.item.id))];
   const favorite = (targets: Row[], value: boolean) => run(window.media.setFavorite(itemIds(targets), value));
@@ -130,13 +141,21 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   }
 
   function openMenu(row: Row, x: number, y: number) {
-    const targets = selection.keys.has(row.key) ? chosen : [row];
-    const { item } = row;
+    const targets = selection.keys.has(row.key) ? chosen : rowsOf(row);
+    const { item, list } = row;
     const single = targets.length === 1;
+    const onlyThisList = list !== undefined && targets.length === list.rows.length;
     const open = item.availability === 'available';
     const allFavorites = targets.every((each) => each.item.favorite);
     const entries: MenuEntry[] = [];
-    if (single) {
+    if (onlyThisList) {
+      const again = list.rows.filter(isAvailable).map((each) => each.item.id);
+      entries.push(
+        { label: 'Play again', disabled: again.length === 0, action: () => run(window.media.playList(again, false)) },
+        { label: list.open ? 'Hide files' : 'Show files', shortcut: 'Enter', action: () => toggleList(row) },
+        null,
+      );
+    } else if (single) {
       entries.push(
         { label: 'Open', shortcut: 'Enter', disabled: !open, action: () => run(window.media.openItem(item.id)) },
         { label: 'Open with…', disabled: !open, action: () => run(window.media.openWith(item.id)) },
@@ -308,7 +327,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
 
         <div className="info">
           <span role="status" className="amount">
-            {words.trim() ? `${shown.length.toLocaleString()} of ${count(rows.length)}` : count(shown.length)}
+            {searching ? `${shown.length.toLocaleString()} of ${count(rows.length)}` : count(shown.length)}
             {chosen.length > 0 && `, ${chosen.length.toLocaleString()} selected`}
           </span>
           {unavailable > 0 && (
@@ -318,6 +337,16 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
                 {hide ? 'Show unavailable' : 'Hide unavailable'}
               </button>
             </>
+          )}
+          {state.unsupported.count > 0 && group !== 'history' && group !== 'playlist' && view !== 'favorites' && (
+            <button
+              className="link"
+              title="Show which files"
+              aria-haspopup="dialog"
+              onClick={() => showDialog(<UnsupportedDialog />)}
+            >
+              {count(state.unsupported.count, 'file')} skipped
+            </button>
           )}
           {playlist && !canMove && rows.length > 1 && chosen.length < 2 && (
             <span className="extra">To rearrange, clear the search and sort by playlist order</span>
@@ -356,7 +385,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
           key={options.layout}
           scroller={list}
           label={title}
-          rows={shown}
+          rows={lines}
           layout={options.layout}
           wide={wide}
           resetKey={`${sort.key} ${sort.descending} ${words}`}
@@ -364,8 +393,11 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
           whenOf={whenOf}
           selection={selection}
           onSelection={setSelection}
-          onOpen={(row) => void run(window.media.openItem(row.item.id))}
-          onFavorite={(row) => void favorite(selection.keys.has(row.key) ? chosen : [row], !row.item.favorite)}
+          onOpen={(row) => (row.list ? toggleList(row) : void run(window.media.openItem(row.item.id)))}
+          onFavorite={(row) => {
+            const value = !rowsOf(row).every((each) => each.item.favorite);
+            void favorite(selection.keys.has(row.key) ? chosen : rowsOf(row), value);
+          }}
           onMenu={openMenu}
           onRemove={playlist && (() => void remove(chosen))}
           onMove={canMove ? move : undefined}
