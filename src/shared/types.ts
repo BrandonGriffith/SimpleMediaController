@@ -9,10 +9,14 @@ export interface LibraryItem {
   title: string;
   artist: string | null;
   album: string | null;
+  /** Seconds. */
+  duration: number | null;
   fileName: string;
   size: number;
   favorite: boolean;
   availability: Availability;
+  /** Milliseconds since 1970, as are all times here. */
+  addedAt: number;
 }
 
 export interface LibraryFolder {
@@ -21,26 +25,94 @@ export interface LibraryFolder {
   online: boolean;
 }
 
+/** The same item can be in a playlist more than once, so each place has its own number. */
+export interface PlaylistEntry {
+  id: number;
+  itemId: number;
+}
+
+export interface Playlist {
+  id: number;
+  name: string;
+  entries: PlaylistEntry[];
+}
+
+export interface HistoryEntry {
+  id: number;
+  itemId: number;
+  openedAt: number;
+}
+
+export type Theme = 'dark' | 'light' | 'system';
+
+export interface Settings {
+  hideUnavailable: boolean;
+  theme: Theme;
+  /** The program playlists go to. Null means VLC, found automatically. */
+  playerPath: string | null;
+}
+
 export interface LibraryState {
   folders: LibraryFolder[];
-  /** Everything in the library, plus favorites that are gone. */
+  /**
+   * Everything in the library, plus every item that a favorite, playlist or history entry refers to.
+   * Items whose availability is 'gone' belong only in those lists, not in the main library views.
+   */
   items: LibraryItem[];
-  hideUnavailable: boolean;
+  playlists: Playlist[];
+  /** Newest first. */
+  history: HistoryEntry[];
+  settings: Settings;
   scanning: boolean;
   /** Something the user should know, such as a restored backup. */
   notice: string | null;
 }
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
+export type CreateResult = { ok: true; id: number } | { ok: false; message: string };
 
+/**
+ * What the page can ask the app to do. Every change is followed by a new state through onStateChanged.
+ * Pictures are at `thumb/<item id>?v=<item size>`, relative to the page. Items without one answer 404.
+ */
 export interface AppApi {
   getState(): Promise<LibraryState>;
+  onStateChanged(listener: (state: LibraryState) => void): () => void;
+
+  /** Shows the Windows folder picker. Cancelling it is not an error. */
   addFolder(): Promise<ActionResult>;
   removeFolder(folderId: number): Promise<ActionResult>;
   rescan(): Promise<ActionResult>;
-  setFavorite(itemId: number, favorite: boolean): Promise<ActionResult>;
-  setHideUnavailable(hide: boolean): Promise<ActionResult>;
+
   openItem(itemId: number): Promise<ActionResult>;
-  playInVlc(itemIds: number[]): Promise<ActionResult>;
-  onStateChanged(listener: (state: LibraryState) => void): () => void;
+  /** Shows the Windows "Open with" window. */
+  openWith(itemId: number): Promise<ActionResult>;
+  showInFolder(itemId: number): Promise<ActionResult>;
+  /** Sends the items to the player in this order, or shuffled, leaving out any that can't be reached. */
+  playList(itemIds: number[], shuffle: boolean): Promise<ActionResult>;
+
+  setFavorite(itemIds: number[], favorite: boolean): Promise<ActionResult>;
+
+  createPlaylist(name: string, itemIds: number[]): Promise<CreateResult>;
+  renamePlaylist(playlistId: number, name: string): Promise<ActionResult>;
+  deletePlaylist(playlistId: number): Promise<ActionResult>;
+  addToPlaylist(playlistId: number, itemIds: number[]): Promise<ActionResult>;
+  removeFromPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
+  /** Takes every entry of the playlist, in the new order. */
+  reorderPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
+
+  clearHistory(): Promise<ActionResult>;
+
+  /** Permanently forgets items that are gone, including their favorites, playlist places and history. */
+  forgetItems(itemIds: number[]): Promise<ActionResult>;
+  /** "This is the same as...": gives everything remembered about an unavailable item to one that is available. */
+  linkItems(unavailableItemId: number, availableItemId: number): Promise<ActionResult>;
+
+  setHideUnavailable(hide: boolean): Promise<ActionResult>;
+  setTheme(theme: Theme): Promise<ActionResult>;
+  /** Shows a file picker for the program that plays playlists. */
+  choosePlayer(): Promise<ActionResult>;
+  /** Goes back to finding VLC automatically. */
+  resetPlayer(): Promise<ActionResult>;
+  dismissNotice(): Promise<ActionResult>;
 }

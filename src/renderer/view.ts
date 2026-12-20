@@ -1,0 +1,373 @@
+import type { HistoryEntry, LibraryItem, LibraryState, Playlist } from '../shared/types.ts';
+
+// What each view shows, and how it is written. No React and no window here, so it can be tested alone.
+
+export type ViewId = 'all' | 'music' | 'videos' | 'favorites' | 'recent' | 'history' | `playlist:${number}`;
+
+export const VIEW_TITLES = {
+  all: 'All',
+  music: 'Music',
+  videos: 'Videos',
+  favorites: 'Favorites',
+  recent: 'Recently added',
+  history: 'History',
+} as const;
+
+/** One line of a view. The key is the entry's in playlists and history, where an item can appear twice. */
+export interface Row {
+  key: number;
+  item: LibraryItem;
+  openedAt?: number;
+}
+
+export const isAvailable = (row: Row) => row.item.availability === 'available';
+
+export function playlistIn(state: LibraryState, view: ViewId): Playlist | undefined {
+  if (!view.startsWith('playlist:')) return undefined;
+  const id = Number(view.slice('playlist:'.length));
+  return state.playlists.find((playlist) => playlist.id === id);
+}
+
+export function rowsIn(state: LibraryState, view: ViewId): Row[] {
+  const itemRows = (keep: (item: LibraryItem) => boolean) => state.items.filter(keep).map((item) => ({ key: item.id, item }));
+  const entryRows = (entries: readonly (HistoryEntry | { id: number; itemId: number })[]) => {
+    const items = new Map(state.items.map((item) => [item.id, item]));
+    return entries.flatMap((entry): Row[] => {
+      const item = items.get(entry.itemId);
+      if (!item) return [];
+      return [{ key: entry.id, item, ...('openedAt' in entry && { openedAt: entry.openedAt }) }];
+    });
+  };
+  switch (view) {
+    case 'all':
+    case 'recent':
+      return itemRows((item) => item.availability !== 'gone');
+    case 'music':
+      return itemRows((item) => item.availability !== 'gone' && item.kind === 'music');
+    case 'videos':
+      return itemRows((item) => item.availability !== 'gone' && item.kind === 'video');
+    case 'favorites':
+      return itemRows((item) => item.favorite);
+    case 'history':
+      return entryRows(state.history);
+    default:
+      return entryRows(playlistIn(state, view)?.entries ?? []);
+  }
+}
+
+// Search
+
+// Letters that don't come apart into a plain letter and an accent.
+const PLAIN: Record<string, string> = { ø: 'o', ł: 'l', đ: 'd', ß: 'ss', æ: 'ae', œ: 'oe', ı: 'i', '’': "'", '‘': "'" };
+
+export function plain(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[øłđßæœı’‘]/g, (letter) => PLAIN[letter]!);
+}
+
+const searchTexts = new WeakMap<LibraryItem, string>();
+function searchText(item: LibraryItem): string {
+  let text = searchTexts.get(item);
+  if (text === undefined) {
+    text = plain([item.title, item.artist, item.album, item.fileName].filter(Boolean).join('\n'));
+    searchTexts.set(item, text);
+  }
+  return text;
+}
+
+/** Every word must be somewhere in the title, artist, album or file name. */
+export function matcher(search: string): (item: LibraryItem) => boolean {
+  const words = plain(search).split(/\s+/).filter(Boolean);
+  return (item) => words.every((word) => searchText(item).includes(word));
+}
+
+// Sorting
+
+export type SortKey = 'order' | 'opened' | 'title' | 'artist' | 'album' | 'duration' | 'size' | 'added';
+export interface Sort {
+  key: SortKey;
+  descending: boolean;
+}
+export type SortGroup = 'library' | 'recent' | 'history' | 'playlist';
+
+export const SORT_LABELS: Record<SortKey, string> = {
+  order: 'Playlist order',
+  opened: 'Time opened',
+  title: 'Title',
+  artist: 'Artist',
+  album: 'Album',
+  duration: 'Length',
+  size: 'Size',
+  added: 'Date added',
+};
+const COMMON_SORTS: SortKey[] = ['title', 'artist', 'album', 'duration', 'size', 'added'];
+
+export function sortGroup(view: ViewId): SortGroup {
+  if (view === 'recent' || view === 'history') return view;
+  return view.startsWith('playlist:') ? 'playlist' : 'library';
+}
+
+export function sortKeys(group: SortGroup): SortKey[] {
+  if (group === 'playlist') return ['order', ...COMMON_SORTS];
+  return group === 'history' ? ['opened', ...COMMON_SORTS] : COMMON_SORTS;
+}
+
+/** Names start at A. Numbers and dates start with the longest, largest or newest. */
+export const naturalSort = (key: SortKey): Sort => ({
+  key,
+  descending: key === 'opened' || key === 'duration' || key === 'size' || key === 'added',
+});
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const byText = (a: string, b: string) => collator.compare(a, b);
+const byNumber = (a: number, b: number) => a - b;
+
+export function sortRows(rows: readonly Row[], { key, descending }: Sort): Row[] {
+  if (key === 'order') return [...rows];
+  const sign = descending ? -1 : 1;
+  // Items without a value go last, whichever way the list runs.
+  const by = <T>(read: (row: Row) => T | null | undefined, compare: (a: T, b: T) => number, direction = sign) => (a: Row, b: Row) => {
+    const first = read(a) ?? null;
+    const second = read(b) ?? null;
+    if (first === null || second === null) return Number(first === null) - Number(second === null);
+    return compare(first, second) * direction;
+  };
+  const title = by((row) => row.item.title, byText, 1);
+  const album = by((row) => row.item.album || null, byText, 1);
+  // File names usually start with the track number, so they keep an album in order.
+  const fileName = by((row) => row.item.fileName, byText, 1);
+  const orders: Record<Exclude<SortKey, 'order'>, ((a: Row, b: Row) => number)[]> = {
+    opened: [by((row) => row.openedAt, byNumber)],
+    title: [by((row) => row.item.title, byText)],
+    artist: [by((row) => row.item.artist || null, byText), album, fileName],
+    album: [by((row) => row.item.album || null, byText), fileName],
+    duration: [by((row) => row.item.duration, byNumber), title],
+    size: [by((row) => row.item.size, byNumber), title],
+    added: [by((row) => row.item.addedAt, byNumber), title],
+  };
+  const steps = orders[key];
+  return [...rows].sort((a, b) => {
+    for (const step of steps) {
+      const result = step(a, b);
+      if (result) return result;
+    }
+    return 0;
+  });
+}
+
+/** What is left after searching, hiding and sorting. `unavailable` counts matches, whether hidden or not. */
+export function arrange(rows: readonly Row[], search: string, sort: Sort, hideUnavailable: boolean) {
+  const matches = matcher(search);
+  const found = search.trim() ? rows.filter((row) => matches(row.item)) : rows;
+  const available = found.filter(isAvailable);
+  return {
+    shown: sortRows(hideUnavailable ? available : found, sort),
+    unavailable: found.length - available.length,
+  };
+}
+
+// Remembered choices
+
+export type Layout = 'list' | 'grid';
+export interface Options {
+  layout: Layout;
+  sorts: Record<SortGroup, Sort>;
+}
+
+/** Reads saved choices, and uses the usual ones for anything missing or not understood. */
+export function readOptions(saved: string | null): Options {
+  const options: Options = {
+    layout: 'list',
+    sorts: {
+      library: naturalSort('title'),
+      recent: naturalSort('added'),
+      history: naturalSort('opened'),
+      playlist: naturalSort('order'),
+    },
+  };
+  try {
+    const found = JSON.parse(saved ?? 'null') as Partial<Options> | null;
+    if (found?.layout === 'grid') options.layout = 'grid';
+    for (const group of Object.keys(options.sorts) as SortGroup[]) {
+      const sort = found?.sorts?.[group];
+      if (sort && sortKeys(group).includes(sort.key)) {
+        options.sorts[group] = { key: sort.key, descending: sort.descending === true };
+      }
+    }
+  } catch {
+    // Not worth a message: the usual choices work.
+  }
+  return options;
+}
+
+// Lines on screen: a heading, or as many rows as fit side by side
+
+export type Line = { heading: string } | { start: number; rows: Row[] };
+
+export function linesOf(rows: readonly Row[], columns: number, headingOf?: (row: Row) => string): Line[] {
+  const lines: Line[] = [];
+  let heading: string | undefined;
+  let start = 0;
+  while (start < rows.length) {
+    const next = headingOf?.(rows[start]!);
+    if (next !== undefined && next !== heading) lines.push({ heading: next });
+    heading = next;
+    let end = start + 1;
+    while (end < rows.length && end - start < columns && headingOf?.(rows[end]!) === heading) end += 1;
+    lines.push({ start, rows: rows.slice(start, end) });
+    start = end;
+  }
+  return lines;
+}
+
+export const lineWith = (lines: readonly Line[], index: number) =>
+  lines.findIndex((line) => 'rows' in line && index >= line.start && index < line.start + line.rows.length);
+
+/** The row an arrow key leads to. Up and down keep the column where they can. */
+export function nextIndex(lines: readonly Line[], count: number, index: number, key: string, page: number): number {
+  if (count === 0) return -1;
+  if (index < 0) return key === 'End' ? count - 1 : 0;
+  const last = count - 1;
+  if (key === 'Home') return 0;
+  if (key === 'End') return last;
+  if (key === 'ArrowLeft') return Math.max(0, index - 1);
+  if (key === 'ArrowRight') return Math.min(last, index + 1);
+  const step = key === 'ArrowUp' || key === 'PageUp' ? -1 : 1;
+  let steps = key.startsWith('Page') ? Math.max(1, page) : 1;
+  let at = lineWith(lines, index);
+  const from = lines[at];
+  let result = index;
+  if (!from || !('rows' in from)) return index;
+  const column = index - from.start;
+  while (steps > 0) {
+    at += step;
+    const line = lines[at];
+    if (!line) break;
+    if (!('rows' in line)) continue;
+    result = line.start + Math.min(column, line.rows.length - 1);
+    steps -= 1;
+  }
+  return result;
+}
+
+// Selecting
+
+export interface Selection {
+  keys: ReadonlySet<number>;
+  /** Where a Shift-click starts from. */
+  anchor: number | null;
+  /** Where the arrow keys are. */
+  cursor: number | null;
+}
+export const NOTHING: Selection = { keys: new Set(), anchor: null, cursor: null };
+
+export function select(
+  selection: Selection,
+  rows: readonly Row[],
+  index: number,
+  { toggle = false, extend = false }: { toggle?: boolean; extend?: boolean } = {},
+): Selection {
+  const key = rows[index]?.key;
+  if (key === undefined) return selection;
+  if (extend) {
+    const from = Math.max(0, rows.findIndex((row) => row.key === (selection.anchor ?? key)));
+    const range = rows.slice(Math.min(from, index), Math.max(from, index) + 1).map((row) => row.key);
+    return { keys: new Set(toggle ? [...selection.keys, ...range] : range), anchor: rows[from]!.key, cursor: key };
+  }
+  if (!toggle) return { keys: new Set([key]), anchor: key, cursor: key };
+  const keys = new Set(selection.keys);
+  if (!keys.delete(key)) keys.add(key);
+  return { keys, anchor: key, cursor: key };
+}
+
+// Reordering a playlist
+
+/**
+ * Every entry in its new order after moving some to a gap between the shown ones (0 is before the first).
+ * Entries that aren't shown stay next to the shown entry before them.
+ */
+export function moveEntries(all: readonly number[], shown: readonly number[], moving: ReadonlySet<number>, gap: number): number[] {
+  const moved = shown.filter((id) => moving.has(id));
+  const before = shown.slice(0, gap).filter((id) => !moving.has(id));
+  const after = shown.slice(gap).filter((id) => !moving.has(id));
+  if ([...before, ...moved, ...after].every((id, at) => id === shown[at])) return [...all];
+  const isMoved = new Set(moved);
+  const rest = all.filter((id) => !isMoved.has(id));
+  const previous = before.at(-1);
+  const at = previous !== undefined ? rest.indexOf(previous) + 1 : after[0] !== undefined ? rest.indexOf(after[0]) : 0;
+  return [...rest.slice(0, at), ...moved, ...rest.slice(at)];
+}
+
+/** The gap that moves the chosen entries one place up or down. */
+export function gapBeside(shown: readonly number[], moving: ReadonlySet<number>, step: -1 | 1): number {
+  const places = shown.flatMap((id, at) => (moving.has(id) ? [at] : []));
+  if (places.length === 0) return 0;
+  return step < 0 ? Math.max(0, places[0]! - 1) : Math.min(shown.length, places.at(-1)! + 2);
+}
+
+// "This is the same as..."
+
+/** Available items of the same kind, the likeliest first. */
+export function linkCandidates(items: readonly LibraryItem[], missing: LibraryItem, search: string): LibraryItem[] {
+  const matches = matcher(search);
+  const fileName = plain(missing.fileName);
+  const title = plain(missing.title);
+  const score = (item: LibraryItem) =>
+    (plain(item.fileName) === fileName ? 4 : 0) +
+    (plain(item.title) === title ? 3 : 0) +
+    (item.duration !== null && missing.duration !== null && Math.abs(item.duration - missing.duration) < 2 ? 2 : 0);
+  return items
+    .filter((item) => item.id !== missing.id && item.availability === 'available' && item.kind === missing.kind && matches(item))
+    .map((item) => ({ item, score: score(item) }))
+    .sort((a, b) => b.score - a.score || byText(a.item.title, b.item.title))
+    .map(({ item }) => item);
+}
+
+// Text
+
+export const UNAVAILABLE = { offline: 'Offline', gone: 'Not in library' } as const;
+
+export function count(number: number, one = 'item', many = `${one}s`): string {
+  return `${number.toLocaleString()} ${number === 1 ? one : many}`;
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024 ** 2) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+
+export function formatDuration(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds)) return '';
+  const whole = Math.round(seconds);
+  const two = (number: number) => String(number).padStart(2, '0');
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  return hours ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`;
+}
+
+// Making these is slow, and a day is written for every history entry.
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const shortDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const dayThisYear = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+const dayOtherYear = new Intl.DateTimeFormat(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+
+export const formatTime = (time: number) => clock.format(time);
+export const formatDate = (time: number) => shortDate.format(time);
+
+export function formatDay(time: number, now: number): string {
+  const day = new Date(time);
+  const today = new Date(now);
+  const isDaysAgo = (days: number) =>
+    day.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() - days).toDateString();
+  if (isDaysAgo(0)) return 'Today';
+  if (isDaysAgo(1)) return 'Yesterday';
+  return (day.getFullYear() === today.getFullYear() ? dayThisYear : dayOtherYear).format(day);
+}
+
+export function folderName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+}
