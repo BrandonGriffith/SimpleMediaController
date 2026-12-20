@@ -493,6 +493,8 @@ async function checkAfterRestart() {
     const back = await app.until(() => app.run(`!document.querySelector('.broken') && Boolean(${sidebar('Mix')})`).catch(() => false), 8000);
     check('Reload brings the library back', back);
   }
+  const asked = await app.run(`navigator.permissions.query({ name: 'notifications' }).then((answer) => answer.state)`);
+  check('the page is refused permissions', asked === 'denied', asked);
   await app.run(`void (location.href = 'https://example.invalid/')`);
   await wait(500);
   check('the window can’t leave the app', (await app.run('location.href')).startsWith('app://library/'));
