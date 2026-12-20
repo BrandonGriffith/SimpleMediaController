@@ -1,13 +1,14 @@
-import { access } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { access, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
-import type { ActionResult, CreateResult, FileList, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
+import type { ActionResult, CreateResult, FileList, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
 import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
-import { backUp, backupFile, backupsIn, openDatabase, restoreBackup } from './database.ts';
+import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy } from './database.ts';
 import { Library, type DeletedPlaylist, type HistoryLine } from './library.ts';
 import { openWith } from './open-with.ts';
 import { Profiles } from './profiles.ts';
@@ -17,8 +18,8 @@ import { FolderWatcher } from './watch.ts';
 import { readPlace } from './window-place.ts';
 import { zoomFor } from './zoom.ts';
 
-/** How often to look for drives that were plugged in or removed. */
-const DRIVE_CHECK_MS = 20_000;
+/** How often to look for drives that were plugged in or removed, and whether today's backup is due. */
+const DRIVE_CHECK_MS = Number(process.env.SMC_DATA_DIR && process.env.SMC_TEST_CHECK_MS) || 20_000;
 const THEMES: readonly Theme[] = ['dark', 'light', 'system'];
 
 const PAGE_URL = 'app://library/index.html';
@@ -65,13 +66,24 @@ function currentTheme(): Theme {
   return THEMES.includes(saved) ? saved : 'dark';
 }
 
-function currentState(): LibraryState {
+/** The items last read, so a change that touched only a few reads only those again. */
+let itemsRead: { profile: OpenProfile; items: LibraryItem[] } | null = null;
+function itemsOf(profile: OpenProfile | null, changed?: number[]): LibraryItem[] {
+  if (!profile) return [];
+  const items =
+    changed && itemsRead?.profile === profile ? profile.library.itemsUpdated(itemsRead.items, changed) : profile.library.items();
+  itemsRead = { profile, items };
+  return items;
+}
+
+/** Given item numbers, only those items are read again. Without, everything is. */
+function currentState(changed?: number[]): LibraryState {
   const library = open?.library;
   return {
     profile: open?.info ?? null,
     profiles: profileList,
     folders: library?.folders() ?? [],
-    items: library?.items() ?? [],
+    items: itemsOf(open, changed),
     playlists: library?.playlists() ?? [],
     history: library?.history() ?? [],
     unsupported: library?.unsupported() ?? NONE,
@@ -89,10 +101,10 @@ function currentState(): LibraryState {
 /** What the page was last sent. After that, it is only sent what changed. */
 let sent: SentState | null = null;
 
-function announce() {
+function announce(changed?: number[]) {
   // A crashed page can't listen. It asks for everything once it is back.
   if (closing || !mainWindow || mainWindow.webContents.isCrashed()) return;
-  const { update, sent: now } = makeUpdate(sent, currentState());
+  const { update, sent: now } = makeUpdate(sent, currentState(changed));
   sent = now;
   mainWindow.webContents.send('state-changed', update);
 }
@@ -128,11 +140,14 @@ async function scanning(profile: OpenProfile, work: () => Promise<unknown>): Pro
   }
 }
 
-/** Makes one change, then shows it. */
-function change(work: () => void): ActionResult {
+/**
+ * Makes one change, then shows it. `changed` names the only items it could have added, removed or changed,
+ * and is read after the change. Without it, every item is read again.
+ */
+function change(work: () => void, changed?: () => number[]): ActionResult {
   try {
     work();
-    announce();
+    announce(changed?.());
     return { ok: true };
   } catch (error) {
     return failed((error as Error).message);
@@ -161,9 +176,21 @@ function tryBackUp(profile: OpenProfile) {
   try {
     backUp(profile.db, profiles.backupsOf(profile.info.id));
   } catch (error) {
+    backupFailed = { profile, day: new Date().toDateString() };
     notice = `The library could not be backed up: ${(error as Error).message}`;
     announce();
   }
+}
+
+/** So a backup that fails is tried once a day, not every few seconds. */
+let backupFailed: { profile: OpenProfile; day: string } | null = null;
+
+/** The app may be left open for days, and each day should still get its backup. */
+function backUpIfDue() {
+  const profile = open;
+  if (!profile || closing || scans > 0 || hasBackupOf(profiles.backupsOf(profile.info.id))) return;
+  if (backupFailed?.profile === profile && backupFailed.day === new Date().toDateString()) return;
+  tryBackUp(profile);
 }
 
 function handle<Args extends unknown[], Result>(channel: string, action: (...args: Args) => Result | Promise<Result>) {
@@ -197,9 +224,27 @@ handle('add-folder', async (): Promise<ActionResult> => {
   return scanning(profile, () => profile.library.addFolder(chosen));
 });
 
-handle('remove-folder', (folderId: number) => {
+handle('remove-folder', async (folderId: number): Promise<UndoResult> => {
   const profile = current();
-  return scanning(profile, () => profile.library.removeFolder(folderId));
+  const result = await scanning(profile, () => profile.library.removeFolder(folderId));
+  if (!result.ok) return result;
+  return offerUndo(() => scanning(profile, () => profile.library.restoreFolder(folderId)), profile);
+});
+
+/** Folders dragged onto the window. The paths come from the files dropped, which the page can't make up. */
+handle('add-folders', async (paths: string[]): Promise<ActionResult> => {
+  const named = Array.isArray(paths) ? paths.filter((each) => typeof each === 'string' && path.win32.isAbsolute(each)) : [];
+  const isFolder = (each: string) => stat(each).then((found) => found.isDirectory(), () => false);
+  const folders: string[] = [];
+  for (const each of named) if (await isFolder(each)) folders.push(each);
+  if (folders.length === 0) return failed('Only folders can be added. Drag a folder here from File Explorer.');
+  const profile = current();
+  const result = await scanning(profile, async () => {
+    for (const folder of folders) if (stillOpen(profile)) await profile.library.addFolder(folder);
+  });
+  const left = (Array.isArray(paths) ? paths.length : 0) - folders.length;
+  if (!result.ok || left === 0) return result;
+  return failed(`The folders were added. ${left === 1 ? 'One file was' : `${left} files were`} left out: only folders can be added.`);
 });
 handle('rescan', () => {
   const profile = current();
@@ -223,7 +268,7 @@ async function withCopy(itemId: number, work: (file: string, record: () => void)
   const record = () => {
     if (!stillOpen(profile)) return;
     profile.library.recordOpened(itemId);
-    announce();
+    announce([itemId]);
   };
   try {
     await work(file, record);
@@ -273,29 +318,40 @@ handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionR
   }
   // The player was started, but the profile was switched meanwhile, so there is nowhere to write it down.
   if (!stillOpen(profile)) return { ok: true };
-  return change(() => library.recordOpened(queue.map(({ itemId }) => itemId)));
+  const played = queue.map(({ itemId }) => itemId);
+  return change(() => library.recordOpened(played), () => played);
 });
 
-handle('set-favorite', (itemIds: number[], favorite: boolean) => change(() => current().library.setFavorite(itemIds, favorite)));
+// Only the items a change names are read again: in a big library, reading them all takes a moment.
+const NONE_CHANGED = () => [];
+handle('set-favorite', (itemIds: number[], favorite: boolean) =>
+  change(() => current().library.setFavorite(itemIds, favorite), () => itemIds),
+);
 
 handle('create-playlist', (name: string, itemIds: number[]): CreateResult => {
   let id = 0;
-  const result = change(() => (id = current().library.createPlaylist(name, itemIds)));
+  const result = change(() => (id = current().library.createPlaylist(name, itemIds)), () => itemIds);
   return result.ok ? { ok: true, id } : result;
 });
-handle('rename-playlist', (id: number, name: string) => change(() => current().library.renamePlaylist(id, name)));
+handle('rename-playlist', (id: number, name: string) => change(() => current().library.renamePlaylist(id, name), NONE_CHANGED));
 handle('delete-playlist', (id: number) => {
   const { library } = current();
   let saved: DeletedPlaylist | null = null;
-  const result = change(() => (saved = library.deletePlaylist(id)));
+  const result = change(() => (saved = library.deletePlaylist(id)), () => saved!.itemIds);
   return result.ok ? offerUndo(() => library.restorePlaylist(saved!)) : result;
 });
-handle('add-to-playlist', (id: number, itemIds: number[]) => change(() => current().library.addToPlaylist(id, itemIds)));
-handle('remove-from-playlist', (id: number, entryIds: number[]) => change(() => current().library.removeFromPlaylist(id, entryIds)));
+handle('add-to-playlist', (id: number, itemIds: number[]) => change(() => current().library.addToPlaylist(id, itemIds), () => itemIds));
+handle('remove-from-playlist', (id: number, entryIds: number[]) => {
+  const { library } = current();
+  const removing = new Set(Array.isArray(entryIds) ? entryIds : []);
+  const entries = library.playlists().find((playlist) => playlist.id === id)?.entries ?? [];
+  const itemIds = entries.filter((entry) => removing.has(entry.id)).map((entry) => entry.itemId);
+  return change(() => library.removeFromPlaylist(id, entryIds), () => itemIds);
+});
 handle('restore-to-playlist', (id: number, places: PlaylistPlace[]) =>
-  change(() => current().library.restoreToPlaylist(id, places)),
+  change(() => current().library.restoreToPlaylist(id, places), () => places.map((place) => place.itemId)),
 );
-handle('reorder-playlist', (id: number, entryIds: number[]) => change(() => current().library.reorderPlaylist(id, entryIds)));
+handle('reorder-playlist', (id: number, entryIds: number[]) => change(() => current().library.reorderPlaylist(id, entryIds), NONE_CHANGED));
 
 handle('clear-history', () => {
   const { library } = current();
@@ -304,20 +360,28 @@ handle('clear-history', () => {
   return result.ok ? offerUndo(() => library.restoreHistory(cleared)) : result;
 });
 
-/** Only the latest can be undone, as only its message is on screen. It belongs to the profile it was done in. */
-let undoable: { token: number; profile: OpenProfile; undo: () => void } | null = null;
-function offerUndo(undo: () => void): UndoResult {
-  undoable = { token: (undoable?.token ?? 0) + 1, profile: current(), undo };
+/**
+ * Only the latest can be undone, as only its message is on screen. It belongs to the profile it was done in.
+ * An undo may answer an ActionResult, to say it didn't work.
+ */
+let undoable: { token: number; profile: OpenProfile; undo: () => unknown } | null = null;
+function offerUndo(undo: () => unknown, profile = current()): UndoResult {
+  undoable = { token: (undoable?.token ?? 0) + 1, profile, undo };
   return { ok: true, undo: undoable.token };
 }
-handle('undo', (token: number) =>
-  change(() => {
-    if (!undoable || undoable.token !== token || !stillOpen(undoable.profile)) throw new Error('That can no longer be undone.');
-    const { undo } = undoable;
-    undoable = null;
-    undo();
-  }),
-);
+handle('undo', async (token: number): Promise<ActionResult> => {
+  if (!undoable || undoable.token !== token || !stillOpen(undoable.profile)) return failed('That can no longer be undone.');
+  const { undo } = undoable;
+  undoable = null;
+  try {
+    const result = (await undo()) as ActionResult | undefined;
+    if (result?.ok === false) return result;
+    announce();
+    return { ok: true };
+  } catch (error) {
+    return failed((error as Error).message);
+  }
+});
 handle('forget-items', (itemIds: number[]) =>
   change(() => {
     const { library, thumbnails } = current();
@@ -334,14 +398,14 @@ handle('link-items', (from: number, to: number) =>
 );
 
 handle('set-hide-unavailable', (hide: boolean) =>
-  change(() => current().library.setSetting('hideUnavailable', hide === true ? 'yes' : 'no')),
+  change(() => current().library.setSetting('hideUnavailable', hide === true ? 'yes' : 'no'), NONE_CHANGED),
 );
 handle('set-theme', (theme: Theme) =>
   change(() => {
     if (!THEMES.includes(theme)) throw new Error('That look isn’t available.');
     current().library.setSetting('theme', theme);
     nativeTheme.themeSource = theme;
-  }),
+  }, NONE_CHANGED),
 );
 // Only the Windows file picker can name a program, so the page can't choose what gets run.
 handle('choose-player', async (): Promise<ActionResult> => {
@@ -357,10 +421,10 @@ handle('choose-player', async (): Promise<ActionResult> => {
     // The picker may have been open while the profile was switched.
     if (open?.library !== library) throw new Error('The profile was switched, so the player wasn’t changed.');
     library.setSetting('playerPath', program);
-  });
+  }, NONE_CHANGED);
 });
-handle('reset-player', () => change(() => current().library.setSetting('playerPath', '')));
-handle('dismiss-notice', () => change(() => (notice = null)));
+handle('reset-player', () => change(() => current().library.setSetting('playerPath', ''), NONE_CHANGED));
+handle('dismiss-notice', () => change(() => (notice = null), NONE_CHANGED));
 
 /** Profiles change one at a time, so two can never be opened at once. */
 let profileWork: Promise<unknown> = Promise.resolve();
@@ -457,23 +521,45 @@ handle('delete-profile', (id: number) =>
 );
 
 handle('list-backups', () => backupsIn(profiles.backupsOf(current().info.id)));
-handle('restore-backup', (date: string) =>
-  changeProfiles(async () => {
-    const { info } = current();
+/** Puts a copy in place of the profile's library, then opens it again. */
+async function putBack(info: ProfileInfo, copy: string): Promise<void> {
+  // Not backed up first: that would replace today's backup, which may be the one asked for.
+  await closeProfile(false);
+  let dropped: number[] = [];
+  try {
+    dropped = restoreBackup(path.join(profiles.folderOf(info.id), 'library.db'), copy);
+  } finally {
+    // The restored library, or the one from before if it could not be restored.
+    await openOrExplain(info, false);
+  }
+  // Pictures of items the copy doesn't have.
+  if (open?.info.id === info.id) await open.thumbnails.forget(dropped);
+}
+
+/** The library as it was before a backup was restored. It is in the profile's folder, so it goes when the profile does. */
+const beforeRestore = (id: number) => path.join(profiles.folderOf(id), 'library before restore.db');
+
+handle('restore-backup', async (date: string): Promise<UndoResult | ActionResult> => {
+  let info: ProfileInfo | null = null;
+  const result = await changeProfiles(async () => {
+    const profile = current();
+    info = profile.info;
     const backup = backupFile(profiles.backupsOf(info.id), date);
-    // Not backed up first: that would replace today's backup, which may be the one asked for.
-    await closeProfile(false);
-    let dropped: number[] = [];
-    try {
-      dropped = restoreBackup(path.join(profiles.folderOf(info.id), 'library.db'), backup);
-    } finally {
-      // The restored library, or the one from before if it could not be restored.
-      await openOrExplain(info, false);
-    }
-    // Pictures of items the backup doesn't have.
-    if (open?.info.id === info.id) await open.thumbnails.forget(dropped);
-  }),
-);
+    saveCopy(profile.db, beforeRestore(info.id));
+    await putBack(info, backup);
+  });
+  const restored = open;
+  if (!result.ok || !info || restored?.info.id !== (info as ProfileInfo).id) return result;
+  return offerUndo(
+    () =>
+      changeProfiles(async () => {
+        const copy = beforeRestore(restored.info.id);
+        await putBack(restored.info, copy);
+        if (open?.info.id === restored.info.id) rmSync(copy, { force: true });
+      }),
+    restored,
+  );
+});
 
 /** Answers `thumb/<profile id>/<item id>`. Pictures are made the first time they are asked for. */
 async function servePicture(name: string): Promise<Response> {
@@ -625,7 +711,10 @@ if (!app.requestSingleInstanceLock()) {
       session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
       servePage();
       await openWindow();
-      setInterval(() => void checkDrives(), DRIVE_CHECK_MS);
+      setInterval(() => {
+        void checkDrives();
+        backUpIfDue();
+      }, DRIVE_CHECK_MS);
     })
     .catch(couldNotStart);
 }

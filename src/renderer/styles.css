@@ -100,6 +100,9 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; container: 
 .banner.notice { background: light-dark(#e6effe, #1f2d49); }
 .banner.problem { background: light-dark(#fde7e5, #47232a); color: light-dark(#7c1a14, #ffdcd9); }
 .banner button.plain { color: inherit; }
+/* Shown while folders are dragged over the window */
+.drop-here { position: fixed; z-index: 4; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 12px; background: light-dark(rgb(255 255 255 / 85%), rgb(21 23 28 / 85%)); pointer-events: none; }
+.drop-here p { font-size: 18px; font-weight: 600; }
 .note { position: fixed; z-index: 5; right: 20px; bottom: 20px; left: 20px; text-align: center; pointer-events: none; }
 .note-box { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 16px; border-radius: 8px; background: light-dark(#262b36, #e9ebf0); box-shadow: var(--shadow); color: light-dark(#ffffff, #1b1e25); }
 .note-box.with-undo { padding-right: 10px; pointer-events: auto; }

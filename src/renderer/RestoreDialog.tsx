@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import type { BackupInfo } from '../shared/types.ts';
 import { useApp } from './app-context.ts';
 import { Dialog } from './Dialog.tsx';
+import { withUndo } from './undo.ts';
 import { formatDay, formatTime } from './view.ts';
 
 /** Puts back the profile as it was when one of its backups was saved, to undo a mistake. */
 export function RestoreDialog() {
-  const { state, run, say, closeDialog } = useApp();
+  const app = useApp();
+  const { state, closeDialog } = app;
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
   const [chosen, setChosen] = useState('');
   const [busy, setBusy] = useState(false);
@@ -28,9 +30,8 @@ export function RestoreDialog() {
     const backup = backups?.find((each) => each.date === chosen);
     if (!backup || busy) return;
     setBusy(true);
-    if (await run(window.media.restoreBackup(backup.date))) {
+    if (await withUndo(app, window.media.restoreBackup(backup.date), `Restored the backup from ${when(backup)}`, 'Put the library back as it was before')) {
       closeDialog();
-      say(`Restored the backup from ${when(backup)}`);
     } else setBusy(false);
   }
 
@@ -53,7 +54,7 @@ export function RestoreDialog() {
         <>
           <p>
             Everything in “{state.profile?.name}” goes back to how it was then: folders, favorites, playlists, history and
-            settings. What was changed since will be lost.
+            settings. If it was the wrong day, you can undo it afterwards.
           </p>
           <fieldset>
             <legend>Saved</legend>

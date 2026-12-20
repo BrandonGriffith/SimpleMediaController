@@ -30,6 +30,15 @@ test('only what changed is sent, and the page ends up with the same as the app',
   send(library([item(5), item(6)]));
 });
 
+test('an item that is still the same object is taken as unchanged, without comparing it', () => {
+  const kept = item(1);
+  const first = makeUpdate(null, library([kept, item(2)]));
+  // Changed behind its back: the same object means the same item, as the app never changes one it sent.
+  (kept as { title: string }).title = 'renamed';
+  const second = makeUpdate(first.sent, library([kept, item(2, 'other')]));
+  expect(second.update).toMatchObject({ items: [item(2, 'other')], removed: [] });
+});
+
 test('an update that doesn’t follow on from what the page has is refused', () => {
   const first = makeUpdate(null, library([item(1)]));
   const second = makeUpdate(first.sent, library([item(1), item(2)]));

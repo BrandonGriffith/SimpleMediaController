@@ -99,6 +99,40 @@ test('these tests use the database built into Electron', () => {
   expect(process.versions.electron).toBeTruthy();
 });
 
+test('reading again only the items a change touched gives the same list as reading them all', async () => {
+  const { folder } = await organized();
+  await put(at('E', 'Music', 'four.wav'), wav(9));
+  await library.rescan();
+  const four = find('four')!.id;
+  let list = library.items();
+  const kept = list.find((item) => item.title === 'one');
+
+  library.setFavorite([four], true);
+  list = library.itemsUpdated(list, [four]);
+  expect(list).toEqual(library.items());
+  // Untouched items stay the same objects.
+  expect(list.find((item) => item.title === 'one')).toBe(kept);
+
+  await library.removeFolder(folder);
+  list = library.items();
+  expect(list.map((item) => item.title)).toContain('four');
+  // Gone, and no longer a favorite: nothing needs it in the list any more.
+  library.setFavorite([four], false);
+  list = library.itemsUpdated(list, [four]);
+  expect(list).toEqual(library.items());
+  expect(list.map((item) => item.title)).not.toContain('four');
+  expect(library.itemsUpdated(list, [999])).toEqual(list);
+});
+
+test('a removed folder can be put back', async () => {
+  const { folder } = await organized();
+  await library.removeFolder(folder);
+  await library.restoreFolder(folder);
+  expect(library.folders().map((each) => each.id)).toEqual([folder]);
+  expect(library.items().every((item) => item.availability === 'available')).toBe(true);
+  await expect(library.restoreFolder(999)).rejects.toThrow('no longer in the library');
+});
+
 test('removing a folder keeps its favorites, playlists and history, and adding it back restores them', async () => {
   const { folder, two, playlist } = await organized();
   await library.removeFolder(folder);

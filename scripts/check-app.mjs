@@ -52,6 +52,8 @@ async function launch(folder) {
       ...process.env,
       SMC_DATA_DIR: data,
       SMC_TEST_FOLDER: folder,
+      // Looks for drives, and whether today's backup is due, every two seconds.
+      SMC_TEST_CHECK_MS: '2000',
       // Ends at once, so no player opens.
       SMC_TEST_PLAYER: path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'where.exe'),
     },
@@ -328,6 +330,17 @@ async function checkProfiles(app) {
   const restored = await app.state();
   check('a backup can be restored from Settings', oops.ok && restored.profile?.name === 'Mine' &&
     restored.playlists.map((playlist) => playlist.name).join() === 'Mix', restored.playlists);
+  await app.click(button('Undo'));
+  const unrestored = await app.until(async () => (await app.state()).playlists.some((playlist) => playlist.name === 'Oops'));
+  check('restoring a backup can be undone', unrestored && (await app.state()).profile?.name === 'Mine', (await app.state()).playlists);
+
+  // The app may be left open for days: each day still gets its backup.
+  await app.until(async () => !(await app.state()).scanning);
+  const today = new Date();
+  const day = [today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  const todays = path.join(data, 'backups', String(mine.profile.id), `library ${day}.db`);
+  rmSync(todays, { force: true });
+  check('a day’s backup is made while the app stays open', await app.until(() => existsSync(todays), 8000));
 
   // As if a newer version of the app had saved it.
   const otherId = other.profile.id;
@@ -397,6 +410,36 @@ async function checkAfterRestart() {
   const available = state.items.filter((item) => item.availability === 'available').length;
   check('the other folder is still complete', state.folders.length === 1 && available === 4, { folders: state.folders, available });
   check('stopping that scan shows no error', (await app.run('window.added?.ok')) === true, await app.run('window.added'));
+
+  // Removing a folder asks nothing, and can be undone.
+  await app.click(`document.querySelector('[aria-label^="Remove folder"]')`);
+  const gone = await app.until(async () => (await app.state()).folders.length === 0, 3000);
+  await app.click(button('Undo'));
+  const putBack = await app.until(async () => {
+    const now = await app.state();
+    return !now.scanning && now.folders.length === 1 && now.items.filter((item) => item.availability === 'available').length === 4;
+  }, 8000);
+  check('removing a folder can be undone', gone && putBack, (await app.state()).folders);
+
+  // Folders dragged from File Explorer
+  const dropped = path.join(base, 'dropped');
+  mkdirSync(dropped);
+  for (const at of [1, 2]) writeFileSync(path.join(dropped, `dropped ${at}.wav`), sound(900 + at));
+  const lone = path.join(base, 'lone.wav');
+  writeFileSync(lone, sound(950));
+  const drag = async (files) => {
+    const data = { items: [], files, dragOperationsMask: 1 };
+    for (const type of ['dragEnter', 'dragOver', 'drop']) await app.send('Input.dispatchDragEvent', { type, x: 500, y: 300, data });
+  };
+  await drag([dropped]);
+  const added = await app.until(async () => {
+    const now = await app.state();
+    return !now.scanning && now.folders.some((folder) => folder.path === dropped) && now.items.some((item) => item.fileName === 'dropped 2.wav');
+  }, 10000);
+  check('a folder dragged onto the window is added', added, (await app.state()).folders);
+  await drag([lone]);
+  const said = await app.until(() => app.run(`document.body.textContent.includes('Only folders can be added')`), 3000);
+  check('a file dragged onto the window is explained, not added', said && !(await app.state()).items.some((item) => item.fileName === 'lone.wav'));
   check('the page has no errors after restarting', app.problems.length === 0, app.problems);
 
   // The error screen. Searching breaks on purpose, until the page is loaded again.

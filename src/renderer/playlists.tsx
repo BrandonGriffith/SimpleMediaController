@@ -3,6 +3,7 @@ import type { AppContextValue } from './app-context.ts';
 import { NameDialog } from './Dialog.tsx';
 import type { MenuEntry } from './Menu.tsx';
 import { count } from './view.ts';
+import { withUndo } from './undo.ts';
 
 /** With items, it adds them and stays in the same view. Without, it opens the new playlist. */
 export function askForNewPlaylist({ showDialog, run, go, say }: AppContextValue, itemIds: number[] = []) {
@@ -27,19 +28,8 @@ export function askForNewPlaylist({ showDialog, run, go, say }: AppContextValue,
 }
 
 /** No question first: the message that follows has an Undo button. */
-async function deletePlaylist({ run, say }: AppContextValue, playlist: Playlist) {
-  let token = 0;
-  const deleted = await run(
-    window.media.deletePlaylist(playlist.id).then((result) => {
-      if (result.ok) token = result.undo;
-      return result;
-    }),
-  );
-  if (!deleted) return;
-  say(`Deleted ${playlist.name}`, async () => {
-    if (await run(window.media.undo(token))) say(`Put back ${playlist.name}`);
-  });
-}
+const deletePlaylist = (app: AppContextValue, playlist: Playlist) =>
+  withUndo(app, window.media.deletePlaylist(playlist.id), `Deleted ${playlist.name}`, `Put back ${playlist.name}`);
 
 export function playlistMenu(app: AppContextValue, playlist: Playlist): MenuEntry[] {
   const { showDialog, run } = app;

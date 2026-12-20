@@ -5,6 +5,8 @@ export interface SentState {
   version: number;
   parts: Map<string, string>;
   items: Map<number, string>;
+  /** The items themselves. One that is still the same object hasn't changed, so it needn't be compared. */
+  objects: Map<number, LibraryItem>;
   order: string;
 }
 
@@ -28,13 +30,16 @@ export interface StateChange {
 
 export type StateUpdate = FullState | StateChange;
 
-export function remember(state: LibraryState, version: number): SentState {
+export function remember(state: LibraryState, version: number, before: SentState | null = null): SentState {
   const parts = new Map<string, string>();
   for (const [key, value] of Object.entries(state)) if (key !== 'items') parts.set(key, JSON.stringify(value));
+  const textOf = (item: LibraryItem) =>
+    before?.objects.get(item.id) === item ? before.items.get(item.id)! : JSON.stringify(item);
   return {
     version,
     parts,
-    items: new Map(state.items.map((item) => [item.id, JSON.stringify(item)])),
+    items: new Map(state.items.map((item) => [item.id, textOf(item)])),
+    objects: new Map(state.items.map((item) => [item.id, item])),
     order: state.items.map((item) => item.id).join(),
   };
 }
@@ -42,7 +47,7 @@ export function remember(state: LibraryState, version: number): SentState {
 /** Answers the update to send, and what the page will have once it has it. */
 export function makeUpdate(before: SentState | null, state: LibraryState): { update: StateUpdate; sent: SentState } {
   const version = (before?.version ?? 0) + 1;
-  const sent = remember(state, version);
+  const sent = remember(state, version, before);
   if (!before) return { update: { version, state }, sent };
   const changed: Record<string, unknown> = {};
   for (const [key, text] of sent.parts) if (before.parts.get(key) !== text) changed[key] = state[key as keyof LibraryState];
