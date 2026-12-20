@@ -15,6 +15,22 @@ const TIMEOUT_MS = 15_000;
 const MAX_JOBS = 2;
 const MAX_COVER_BYTES = 30 * 1024 * 1024;
 const COVER_NAMES = ['cover', 'folder', 'front'].flatMap((name) => ['.jpg', '.jpeg', '.png'].map((ext) => name + ext));
+// Windows Media Player saves covers as AlbumArtSmall.jpg and AlbumArt_{…}_Large.jpg, the large one being better.
+const PLAYER_COVER = /^albumart.*\.jpe?g$/i;
+
+/** Whether a file of this name may be used as the picture of the music beside it. */
+export function isCoverName(file: string): boolean {
+  const name = path.basename(file).toLowerCase();
+  return COVER_NAMES.includes(name) || PLAYER_COVER.test(name);
+}
+
+/** The best cover among the names in a folder, or null. */
+export function pickCover(names: string[]): string | null {
+  const byName = new Map(names.map((name) => [name.toLowerCase(), name]));
+  for (const wanted of COVER_NAMES) if (byName.has(wanted)) return byName.get(wanted)!;
+  const player = names.filter((name) => PLAYER_COVER.test(name));
+  return player.find((name) => /large\.jpe?g$/i.test(name)) ?? player.find((name) => !/small\.jpe?g$/i.test(name)) ?? player[0] ?? null;
+}
 
 // Fits within 320 x 320 without enlarging. "sar" corrects videos whose pixels aren't square.
 const SHRINK = 'min(1,320/max(iw*sar,ih))';
@@ -143,13 +159,12 @@ export class Thumbnails {
     const embedded = await parseFile(file).then(({ common }) => selectCover(common.picture)?.data, () => undefined);
     const picture = embedded && (await this.shrink(embedded));
     if (picture) return picture;
-    for (const name of COVER_NAMES) {
-      const cover = path.join(path.dirname(file), name);
-      const usable = await stat(cover).then((found) => found.isFile() && found.size <= MAX_COVER_BYTES, () => false);
-      const beside = usable && (await this.shrink(await readFile(cover)));
-      if (beside) return beside;
-    }
-    return null;
+    const folder = path.dirname(file);
+    const name = pickCover(await readdir(folder).catch(() => []));
+    if (!name) return null;
+    const cover = path.join(folder, name);
+    const usable = await stat(cover).then((found) => found.isFile() && found.size <= MAX_COVER_BYTES, () => false);
+    return (usable && (await this.shrink(await readFile(cover)))) || null;
   }
 
   private shrink(cover: Uint8Array): Promise<Buffer | null> {

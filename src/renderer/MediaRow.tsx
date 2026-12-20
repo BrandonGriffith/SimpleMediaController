@@ -1,14 +1,14 @@
-import { memo, useState, useSyncExternalStore } from 'react';
+import { memo, useState } from 'react';
 import type { LibraryItem } from '../shared/types.ts';
 import { useApp } from './app-context.ts';
 import { Icon } from './Icons.tsx';
-import { isMissing, markMissing, onPictureRound, pictureRound } from './pictures.ts';
+import { isMissing, markMissing } from './pictures.ts';
 import { count, formatDuration, formatSize, UNAVAILABLE, type Row } from './view.ts';
 
 export function Picture({ item }: { item: LibraryItem }) {
   const [, refresh] = useState(0);
-  const profileId = useApp().state.profile?.id;
-  const round = useSyncExternalStore(onPictureRound, pictureRound);
+  const { profile, picturesRound: round } = useApp().state;
+  const profileId = profile?.id;
   // An offline file may have a picture again once its drive is back.
   const key = `${profileId}/${item.id}/${item.size}/${item.availability}/${round}`;
   return (

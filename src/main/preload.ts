@@ -26,6 +26,7 @@ const api: AppApi = {
   restoreToPlaylist: (playlistId, places) => ipcRenderer.invoke('restore-to-playlist', playlistId, places),
   reorderPlaylist: (playlistId, entryIds) => ipcRenderer.invoke('reorder-playlist', playlistId, entryIds),
   showOlderHistory: () => ipcRenderer.invoke('show-older-history'),
+  importPlaylistFile: () => ipcRenderer.invoke('import-playlist-file'),
   removeFromHistory: (places) => ipcRenderer.invoke('remove-from-history', places),
   clearHistory: () => ipcRenderer.invoke('clear-history'),
   undo: (token) => ipcRenderer.invoke('undo', token),

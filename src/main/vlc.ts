@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -37,6 +37,38 @@ export function buildPlaylist(tracks: (string | Track)[], plainPaths = false): s
 }
 
 /** A file name made from a playlist's name, without the characters Windows doesn't allow. */
+/**
+ * The files a playlist file names, in order, as full paths. Lines may be paths, relative to the playlist's folder,
+ * or file addresses. Web addresses and comments are left out.
+ */
+export function readPlaylist(contents: Uint8Array, playlistFile: string): string[] {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(contents);
+  } catch {
+    // Older .m3u files are often written in the Windows character set.
+    text = new TextDecoder('windows-1252').decode(contents);
+  }
+  const folder = path.dirname(playlistFile);
+  return text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .flatMap((line) => {
+      if (!line || line.startsWith('#')) return [];
+      if (/^file:/i.test(line)) {
+        try {
+          return [fileURLToPath(line)];
+        } catch {
+          return [];
+        }
+      }
+      // Web addresses, but not drive letters such as C:.
+      if (/^[a-z][a-z0-9+.-]+:/i.test(line) && !/^[a-z]:[\\/]/i.test(line)) return [];
+      return [path.win32.resolve(folder, line)];
+    });
+}
+
 export function playlistFileName(name: string): string {
   const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
   return `${safe || 'Playlist'}.m3u8`;

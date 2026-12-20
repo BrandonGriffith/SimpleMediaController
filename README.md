@@ -21,12 +21,12 @@ It doesn't play anything itself. A file opens in the program Windows normally us
 ## What it does
 
 - **One library from many folders.** Add folders with the **+** button or by dragging them from File Explorer onto the window. Views: All, Music, Videos, Favorites, Recently added (the last 30 days) and History. Each profile opens again on the view it was left on.
-- **Keeps up by itself.** New, changed and removed files show up while the app is open, and anything that changed while it was closed is found when it starts. Press F5 or the refresh button to look again at once; this also picks up a cover picture added to a folder since.
+- **Keeps up by itself.** New, changed and removed files show up while the app is open, and anything that changed while it was closed is found when it starts. Press F5 or the refresh button to look again at once. A cover picture put in a folder is noticed by itself too.
 - **Favorites and playlists that last.** They belong to the song or video, not its location. A missing file is greyed out in its place, or hidden if you prefer, and comes back when the file does.
-- **Playlists.** Make them, reorder them by dragging, play or shuffle them, and save them as `.m3u8` files that other players can open.
+- **Playlists.** Make them, reorder them by dragging, play or shuffle them, and save them as `.m3u8` files that other players can open. Bring in `.m3u` and `.m3u8` playlists from other players too. A song already in a playlist isn't added twice.
 - **History.** Every file you open and every list you play, grouped by day, with Play again. Remove single entries with Delete or the right-click menu, or clear it all; both can be undone. It shows the latest 500; **Show older history** at the bottom brings in more.
 - **Search and sort.** Search titles, artists, albums, file names and folder names. Sort by title, artist, album, length, size or date added, as a list or as pictures. Albums play in disc and track order, and a compilation stays together under its album artist.
-- **Pictures.** Album art for music, from the file or a cover picture in its folder, and a frame from each video. These need `ffmpeg`; without it, everything still works with plain icons.
+- **Pictures.** Album art for music, from the file or a cover picture in its folder (`cover`, `folder` or `front`, or the `AlbumArt` pictures Windows Media Player saves), and a frame from each video. These need `ffmpeg`; without it, everything still works with plain icons.
 - **Profiles.** Each profile has its own folders, favorites, playlists, history and settings, and they share nothing.
 - **Undo.** Removing a folder, deleting a playlist, removing songs from a playlist, clearing the history, forgetting files and restoring a backup can all be undone right after.
 - **Daily backups.** Each profile is backed up once a day, and you can go back to any of the last 14 days.
@@ -72,9 +72,9 @@ The app is meant to run from this folder like this. There is no installer.
 1. **Make a profile.** The first start asks for a name. Switch, rename, add or delete profiles from the profile button at the top of the sidebar.
 2. **Add folders.** Click **+** next to Folders, or drag folders from File Explorer onto the window. Files appear as they are found.
 3. **Open something.** Double-click it, or select it and press Enter. Several selected files are played as one list.
-4. **Play a list.** **Play all** sends everything shown to the player in order. **Shuffle** mixes it first. With files selected, these play only the selected ones; right-clicking a selection offers Play and Shuffle too. The player is given each song's artist, title and length, so its playlist shows names rather than file names.
+4. **Play a list.** **Play all** sends everything shown to the player in order. **Shuffle** mixes it first. With files selected, these play only the selected ones; right-clicking a selection offers Play and Shuffle too. Files that can't be reached, such as those on an unplugged drive, are left out, and the app says how many. The player is given each song's artist, title and length, so its playlist shows names rather than file names.
 5. **Favorites.** Click the star, or press F.
-6. **Playlists.** Right-click files and choose **Add to playlist**. Right-click a playlist in the sidebar to play, shuffle, save as a file, rename or delete it. In an open playlist, drag files to reorder them, or use Alt + Up and Down.
+6. **Playlists.** Right-click files and choose **Add to playlist**, or use **Add all to playlist** above the list to add everything shown. To bring in a playlist file from another player, click **+** next to Playlists and choose **Import playlist file…**; songs whose folders aren't in the library are left out. Right-click a playlist in the sidebar to play, shuffle, save as a file, rename or delete it. In an open playlist, drag files to reorder them, or use Alt + Up and Down.
 7. **Drag files out** of the list onto VLC, a folder in File Explorer or another program, as you would from File Explorer. (In a playlist sorted by its own order, dragging reorders instead.)
 8. **Right-click a file** for Open with, Show in folder and more.
 9. **Right-click a folder** in the sidebar to open it in File Explorer, check just that folder for changes, or remove it.

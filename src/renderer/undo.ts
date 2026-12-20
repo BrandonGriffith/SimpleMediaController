@@ -3,12 +3,12 @@ import type { AppContextValue } from './app-context.ts';
 
 /**
  * Does something without asking first, then says so with an Undo button, if it can be undone.
- * Answers whether it worked.
+ * done may be worked out once it is known what happened. Answers whether it worked.
  */
 export async function withUndo(
   { run, say }: Pick<AppContextValue, 'run' | 'say'>,
   action: Promise<UndoResult | ActionResult>,
-  done: string,
+  done: string | (() => string),
   undone: string,
 ): Promise<boolean> {
   let token = 0;
@@ -19,9 +19,10 @@ export async function withUndo(
     }),
   );
   if (!worked) return false;
-  if (!token) say(done);
+  const message = typeof done === 'string' ? done : done();
+  if (!token) say(message);
   else {
-    say(done, async () => {
+    say(message, async () => {
       if (await run(window.media.undo(token))) say(undone);
     });
   }

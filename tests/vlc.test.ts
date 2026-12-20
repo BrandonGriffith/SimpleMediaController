@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { openWithArguments } from '../src/main/open-with.ts';
-import { buildPlaylist, playerArguments, playlistFileName, playPlaylist, shuffled } from '../src/main/vlc.ts';
+import { buildPlaylist, playerArguments, playlistFileName, playPlaylist, readPlaylist, shuffled } from '../src/main/vlc.ts';
 
 let folder: string;
 beforeEach(async () => {
@@ -43,6 +43,22 @@ test('players are told each song’s artist, title and length', () => {
   ];
   const info = buildPlaylist(tracks, true).split('\r\n').filter((line) => line.startsWith('#EXTINF'));
   expect(info).toEqual(['#EXTINF:62,Band - Intro', '#EXTINF:-1,Two lines', '#EXTINF:-1,03 z']);
+});
+
+test('reads the files a playlist file names, however they are written', () => {
+  const file = 'D:\\Lists\\road trip.m3u';
+  const text = '\uFEFF#EXTM3U\r\n#EXTINF:62,Band - Intro\r\nE:\\Music\\01 x.mp3\r\n\r\n  sub\\02 y.flac  \n..\\Other\\03 z.mp3\n'
+    + 'file:///E:/Music/04%20w%C3%A9.mp3\nhttps://radio.example/stream\n';
+  expect(readPlaylist(new TextEncoder().encode(text), file)).toEqual([
+    'E:\\Music\\01 x.mp3',
+    'D:\\Lists\\sub\\02 y.flac',
+    'D:\\Other\\03 z.mp3',
+    'E:\\Music\\04 wé.mp3',
+  ]);
+  // An older file in the Windows character set.
+  expect(readPlaylist(Uint8Array.from([...'Caf'].map((c) => c.charCodeAt(0)).concat(0xe9, 0x2e, 0x6d, 0x70, 0x33)), file)).toEqual([
+    'D:\\Lists\\Café.mp3',
+  ]);
 });
 
 test('gives its options to VLC only', () => {

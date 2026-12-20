@@ -1,11 +1,11 @@
 import { rmSync } from 'node:fs';
-import { access, stat, writeFile } from 'node:fs/promises';
+import { access, readFile, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
-import type { ActionResult, CreateResult, SaveResult, FileList, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
+import type { ActionResult, AddResult, CreateResult, ImportResult, PlayResult, SaveResult, FileList, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
 import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
 import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy } from './database.ts';
@@ -14,7 +14,7 @@ import { openWith } from './open-with.ts';
 import { pathOf } from './address.ts';
 import { Profiles } from './profiles.ts';
 import { Thumbnails } from './thumbnails.ts';
-import { buildPlaylist, findVlc, playlistFileName, playPlaylist, shuffled } from './vlc.ts';
+import { buildPlaylist, findVlc, playlistFileName, playPlaylist, readPlaylist, shuffled } from './vlc.ts';
 import { FolderWatcher } from './watch.ts';
 import { readPlace } from './window-place.ts';
 import { zoomFor } from './zoom.ts';
@@ -97,8 +97,16 @@ function currentState(changed?: number[]): LibraryState {
       playerPath: library?.getSetting('playerPath') || null,
     },
     scanning: scans > 0,
+    picturesRound,
     notice,
   };
+}
+
+let picturesRound = 0;
+/** Items without a picture are tried again, here and in the window. */
+function lookForPicturesAgain(profile: OpenProfile) {
+  profile.thumbnails.lookAgain();
+  picturesRound += 1;
 }
 
 /** What the page was last sent. After that, it is only sent what changed. */
@@ -267,7 +275,7 @@ handle('open-folder', async (folderId: number): Promise<ActionResult> => {
 handle('rescan', (folderId?: number) => {
   const profile = current();
   if (folderId !== undefined && !isId(folderId)) return failed('Please try again.');
-  profile.thumbnails.lookAgain();
+  lookForPicturesAgain(profile);
   return scanning(profile, () => profile.library.rescan(folderId));
 });
 
@@ -314,13 +322,13 @@ handle('open-with', (itemId: number) =>
 
 handle('show-in-folder', (itemId: number) => withCopy(itemId, (file) => shell.showItemInFolder(file)));
 
-handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionResult> => {
+handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<PlayResult> => {
   const profile = current();
   const { library } = profile;
   const ids = Array.isArray(itemIds) ? itemIds.filter(isId) : [];
   const files = await library.findCopies(ids, () => stillOpen(profile));
   const found = ids.flatMap((itemId, at) => (files[at] ? [{ itemId, file: files[at] }] : []));
-  if (!stillOpen(profile)) return { ok: true };
+  if (!stillOpen(profile)) return { ok: true, left: 0 };
   const queue = shuffle ? shuffled(found) : found;
   if (queue.length === 0) return failed('None of those files can be reached right now.');
   // Automated checks name a harmless program, so no player opens.
@@ -337,10 +345,12 @@ handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionR
   } catch (error) {
     return failed(`The player could not be started: ${(error as NodeJS.ErrnoException).code ?? 'unknown problem'}.`);
   }
+  const left = ids.length - found.length;
   // The player was started, but the profile was switched meanwhile, so there is nowhere to write it down.
-  if (!stillOpen(profile)) return { ok: true };
+  if (!stillOpen(profile)) return { ok: true, left };
   const played = queue.map(({ itemId }) => itemId);
-  return change(() => library.recordOpened(played), () => played);
+  const result = change(() => library.recordOpened(played), () => played);
+  return result.ok ? { ok: true, left } : result;
 });
 
 // Only the items a change names are read again: in a big library, reading them all takes a moment.
@@ -385,6 +395,41 @@ handle('save-playlist-file', async (playlistId: number): Promise<SaveResult> => 
   }
   return { ok: true, saved: found.length, left: files.length - found.length };
 });
+// A playlist of many thousands of songs is still far smaller than this.
+const MAX_PLAYLIST_BYTES = 20 * 1024 * 1024;
+handle('import-playlist-file', async (): Promise<ImportResult> => {
+  const profile = current();
+  // Automated checks can't use the Windows open window, so they name a file instead.
+  let file = testData ? process.env.SMC_TEST_IMPORT_FROM : undefined;
+  if (!file) {
+    const choice = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Import a playlist file',
+      defaultPath: app.getPath('music'),
+      filters: [{ name: 'Playlist', extensions: ['m3u8', 'm3u'] }],
+      properties: ['openFile'],
+    });
+    if (choice.canceled || !choice.filePaths[0]) return { ok: true, id: null, added: 0, missing: 0 };
+    file = choice.filePaths[0];
+  }
+  let paths: string[];
+  try {
+    const { size } = await stat(file);
+    if (size > MAX_PLAYLIST_BYTES) return failed('That file is too big to be a playlist.');
+    paths = readPlaylist(await readFile(file), file);
+  } catch (error) {
+    return failed(`The playlist file could not be read: ${(error as NodeJS.ErrnoException).code ?? 'unknown problem'}.`);
+  }
+  if (!stillOpen(profile)) return { ok: true, id: null, added: 0, missing: 0 };
+  const { library } = profile;
+  const itemIds = library.itemsAtPaths(paths).filter((id): id is number => id !== null);
+  if (itemIds.length === 0) {
+    return failed(paths.length ? 'None of the songs or videos in that playlist are in the library. Add their folders first.' : 'That playlist file is empty.');
+  }
+  let id = 0;
+  const name = path.basename(file, path.extname(file));
+  const result = change(() => (id = library.createPlaylist(library.freePlaylistName(name), itemIds)), () => itemIds);
+  return result.ok ? { ok: true, id, added: itemIds.length, missing: paths.length - itemIds.length } : result;
+});
 handle('drag-files', async (itemIds: number[]): Promise<ActionResult> => {
   const profile = current();
   const ids = Array.isArray(itemIds) ? itemIds.filter(isId) : [];
@@ -411,7 +456,17 @@ handle('delete-playlist', (id: number) => {
   const result = change(() => (saved = library.deletePlaylist(id)), () => saved!.itemIds);
   return result.ok ? offerUndo(() => library.restorePlaylist(saved!)) : result;
 });
-handle('add-to-playlist', (id: number, itemIds: number[]) => change(() => current().library.addToPlaylist(id, itemIds), () => itemIds));
+handle('add-to-playlist', (id: number, itemIds: number[]): AddResult => {
+  const { library } = current();
+  let added = { entryIds: [] as number[], skipped: 0 };
+  const result = change(() => (added = library.addToPlaylist(id, itemIds, true)), () => itemIds);
+  if (!result.ok) return result;
+  const { entryIds, skipped } = added;
+  // Nothing was added, so there is nothing to undo.
+  if (entryIds.length === 0) return { ok: true, undo: 0, added: 0, skipped };
+  const { undo } = offerUndo(() => library.removeFromPlaylist(id, entryIds)) as { undo: number };
+  return { ok: true, undo, added: entryIds.length, skipped };
+});
 handle('remove-from-playlist', (id: number, entryIds: number[]) => {
   const { library } = current();
   const removing = new Set(Array.isArray(entryIds) ? entryIds : []);
@@ -554,6 +609,11 @@ async function openProfile(info: ProfileInfo, backUpAfterScan = true): Promise<v
     library,
     thumbnails,
     watcher: new FolderWatcher((folderId) => void scanning(profile, () => library.rescan(folderId))),
+  };
+  profile.watcher.onPicture = () => {
+    if (open !== profile) return;
+    lookForPicturesAgain(profile);
+    announce();
   };
   library.onProgress = announceSoon;
   library.onForgotten = (ids) => void thumbnails.forget(ids);

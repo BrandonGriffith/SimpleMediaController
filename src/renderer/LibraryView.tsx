@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { useApp } from './app-context.ts';
 import { dragOut } from './drag-out.ts';
 import { checkForChanges } from './pictures.ts';
+import { playItems } from './play.ts';
 import { Icon } from './Icons.tsx';
 import { withUndo } from './undo.ts';
 import { MediaList } from './MediaList.tsx';
@@ -105,7 +106,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   const [starting, setStarting] = useState(false);
   async function play(shuffle: boolean) {
     setStarting(true);
-    await run(window.media.playList(toPlay, shuffle));
+    await playItems(app, toPlay, shuffle);
     setStarting(false);
   }
 
@@ -141,8 +142,18 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   const favorite = (targets: Row[], value: boolean) => run(window.media.setFavorite(itemIds(targets), value));
 
   async function addTo(playlistId: number, name: string, targets: Row[]) {
-    const ids = itemIds(targets);
-    if (await run(window.media.addToPlaylist(playlistId, ids))) say(`Added ${count(ids.length)} to ${name}`);
+    let added = 0;
+    let skipped = 0;
+    const adding = window.media.addToPlaylist(playlistId, itemIds(targets)).then((result) => {
+      if (result.ok) ({ added, skipped } = result);
+      return result;
+    });
+    const message = () => {
+      const already = skipped ? `${count(skipped)} ${skipped === 1 ? 'was' : 'were'} already in it` : '';
+      if (!added) return `Nothing added to ${name}: ${already}`;
+      return `Added ${count(added)} to ${name}${already && `. ${already}`}`;
+    };
+    await withUndo(app, adding, message, `Took them out of ${name} again`);
   }
   const addMenu = (targets: Row[]): MenuEntry[] => [
     { label: 'New playlist…', action: () => askForNewPlaylist(app, itemIds(targets)) },
@@ -189,7 +200,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     if (onlyThisList) {
       const again = list.rows.filter(isAvailable).map((each) => each.item.id);
       entries.push(
-        { label: 'Play again', disabled: again.length === 0, action: () => run(window.media.playList(again, false)) },
+        { label: 'Play again', disabled: again.length === 0, action: () => playItems(app, again, false) },
         { label: list.open ? 'Hide files' : 'Show files', shortcut: 'Enter', action: () => toggleList(row) },
         null,
       );
@@ -204,8 +215,8 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
       // Played in the order shown, as Play does with a selection.
       const playable = itemIdsInOrder(targets.filter(isAvailable));
       entries.push(
-        { label: 'Play', disabled: playable.length === 0, action: () => run(window.media.playList(playable, false)) },
-        { label: 'Shuffle', disabled: playable.length === 0, action: () => run(window.media.playList(playable, true)) },
+        { label: 'Play', disabled: playable.length === 0, action: () => playItems(app, playable, false) },
+        { label: 'Shuffle', disabled: playable.length === 0, action: () => playItems(app, playable, true) },
         null,
       );
     }
@@ -406,9 +417,23 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
               </button>
             </>
           ) : (
-            state.scanning && (
-              <span className="scanning" role="status"><span className="spinner" />Looking for files…</span>
-            )
+            <>
+              {state.scanning && (
+                <span className="scanning" role="status"><span className="spinner" />Looking for files…</span>
+              )}
+              {/* Like Play all: with nothing chosen, everything shown, such as a whole album found by a search. */}
+              {chosen.length === 0 && shown.length > 1 && (
+                <button
+                  className="link"
+                  aria-haspopup="menu"
+                  onClick={(event) =>
+                    showMenu({ label: 'Add all to playlist', entries: addMenu(shown), ...below(event.currentTarget) })
+                  }
+                >
+                  Add all to playlist
+                </button>
+              )}
+            </>
           )}
         </div>
       </header>

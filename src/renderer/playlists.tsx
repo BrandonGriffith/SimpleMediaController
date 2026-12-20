@@ -3,6 +3,7 @@ import type { AppContextValue } from './app-context.ts';
 import { NameDialog } from './Dialog.tsx';
 import type { MenuEntry } from './Menu.tsx';
 import { count } from './view.ts';
+import { playItems } from './play.ts';
 import { withUndo } from './undo.ts';
 
 /** With items, it adds them and stays in the same view. Without, it opens the new playlist. */
@@ -41,13 +42,29 @@ async function saveAsFile({ run, say }: AppContextValue, playlist: Playlist) {
   say(`Saved ${playlist.name} as a playlist file${left}`);
 }
 
+/** Makes a playlist from a file, opens it, and says what was left out. */
+export async function importPlaylist(app: AppContextValue): Promise<void> {
+  const { run, say, go } = app;
+  let made: { id: number | null; added: number; missing: number } = { id: null, added: 0, missing: 0 };
+  const worked = await run(
+    window.media.importPlaylistFile().then((result) => {
+      if (result.ok) made = result;
+      return result;
+    }),
+  );
+  if (!worked || made.id === null) return;
+  go(`playlist:${made.id}`);
+  const missing = made.missing ? `. ${count(made.missing, 'line')} ${made.missing === 1 ? 'isn’t' : 'aren’t'} in the library` : '';
+  say(`Imported ${count(made.added)}${missing}`);
+}
+
 export function playlistMenu(app: AppContextValue, playlist: Playlist): MenuEntry[] {
   const { showDialog, run } = app;
   const itemIds = playlist.entries.map((entry) => entry.itemId);
   const empty = itemIds.length === 0;
   return [
-    { label: 'Play', disabled: empty, action: () => void run(window.media.playList(itemIds, false)) },
-    { label: 'Shuffle', disabled: empty, action: () => void run(window.media.playList(itemIds, true)) },
+    { label: 'Play', disabled: empty, action: () => void playItems(app, itemIds, false) },
+    { label: 'Shuffle', disabled: empty, action: () => void playItems(app, itemIds, true) },
     { label: 'Save as playlist file…', disabled: empty, action: () => void saveAsFile(app, playlist) },
     null,
     {

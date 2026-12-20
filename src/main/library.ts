@@ -943,6 +943,33 @@ export class Library {
     if (taken) throw new Error(`There is already a playlist called “${taken.name}”. Please choose another name.`);
   }
 
+  /** For each path, the item found there, or null. Capitals don't matter, as on Windows. */
+  itemsAtPaths(paths: string[]): (number | null)[] {
+    const rows = this.db
+      .prepare(
+        `SELECT l.item_id AS item, f.path AS folder, l.relative_path AS relative, l.present AS present FROM locations l
+         JOIN folders f ON f.id = l.folder_id WHERE f.active = 1 ORDER BY l.present`,
+      )
+      .all() as { item: number; folder: string; relative: string; present: number }[];
+    // A copy that is there now wins over one that was there before, so it comes last.
+    const byPath = new Map(rows.map((row) => [path.join(row.folder, row.relative).toLowerCase(), row.item]));
+    return paths.map((each) => byPath.get(path.resolve(each).toLowerCase()) ?? null);
+  }
+
+  /** This name, or with a number after it if a playlist already has it. */
+  freePlaylistName(name: string): string {
+    const base = checkName(name);
+    for (let n = 1; ; n++) {
+      const candidate = n === 1 ? base : `${base} ${n}`;
+      try {
+        this.refuseTakenName(candidate);
+        return candidate;
+      } catch {
+        // Taken; try the next number.
+      }
+    }
+  }
+
   /** A playlist's name and its items in order, for saving it as a file. */
   playlistContents(playlistId: number): { name: string; itemIds: number[] } {
     checkIds([playlistId]);
@@ -987,9 +1014,23 @@ export class Library {
     return this.db.prepare('SELECT 1 FROM items WHERE id = ?').get(itemId) !== undefined;
   }
 
-  addToPlaylist(playlistId: number, itemIds: number[]): void {
+  /**
+   * Adds items at the end. With skipPresent, items already in the playlist, or chosen twice, are left out.
+   * Answers the new entries, for removeFromPlaylist, and how many were left out.
+   */
+  addToPlaylist(playlistId: number, itemIds: number[], skipPresent = false): { entryIds: number[]; skipped: number } {
     checkIds(itemIds);
-    this.changePlaylist(playlistId, () => this.append(playlistId, itemIds));
+    let entryIds: number[] = [];
+    let adding = itemIds;
+    this.changePlaylist(playlistId, () => {
+      if (skipPresent) {
+        const rows = this.db.prepare('SELECT item_id AS id FROM playlist_items WHERE playlist_id = ?').all(playlistId) as { id: number }[];
+        const present = new Set(rows.map((row) => row.id));
+        adding = [...new Set(itemIds)].filter((id) => !present.has(id));
+      }
+      entryIds = this.append(playlistId, adding);
+    });
+    return { entryIds, skipped: itemIds.length - adding.length };
   }
 
   removeFromPlaylist(playlistId: number, entryIds: number[]): void {
@@ -1046,14 +1087,14 @@ export class Library {
     });
   }
 
-  private append(playlistId: number, itemIds: number[]): void {
+  private append(playlistId: number, itemIds: number[]): number[] {
     const { next } = this.db
       .prepare('SELECT coalesce(max(position) + 1, 0) AS next FROM playlist_items WHERE playlist_id = ?')
       .get(playlistId) as { next: number };
-    const add = this.db.prepare('INSERT INTO playlist_items (playlist_id, item_id, position) VALUES (?, ?, ?)');
-    itemIds.forEach((itemId, n) => {
+    const add = this.db.prepare('INSERT INTO playlist_items (playlist_id, item_id, position) VALUES (?, ?, ?) RETURNING id');
+    return itemIds.map((itemId, n) => {
       this.look(itemId);
-      add.run(playlistId, itemId, next + n);
+      return (add.get(playlistId, itemId, next + n) as { id: number }).id;
     });
   }
 

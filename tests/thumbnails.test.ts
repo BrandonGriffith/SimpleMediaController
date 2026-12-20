@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { findTool } from '../src/main/ffmpeg.ts';
-import { Thumbnails } from '../src/main/thumbnails.ts';
+import { isCoverName, pickCover, Thumbnails } from '../src/main/thumbnails.ts';
 
 const ffmpeg = await findTool('ffmpeg');
 
@@ -151,4 +151,13 @@ describe.skipIf(!ffmpeg)('with ffmpeg', () => {
     expect(await Promise.all(waiting)).toEqual([null, null, null, null]);
     expect(await readdir(cache)).toEqual(['2-1.jpg']);
   });
+});
+
+test('picks the best cover picture beside the music, including those Windows Media Player saves', () => {
+  expect(pickCover(['song.mp3', 'AlbumArtSmall.jpg', 'Folder.JPG'])).toBe('Folder.JPG');
+  expect(pickCover(['AlbumArtSmall.jpg', 'AlbumArt_{1A2B}_Small.jpg', 'AlbumArt_{1A2B}_Large.jpg'])).toBe('AlbumArt_{1A2B}_Large.jpg');
+  expect(pickCover(['AlbumArtSmall.jpg'])).toBe('AlbumArtSmall.jpg');
+  expect(pickCover(['photo.jpg', 'song.mp3'])).toBeNull();
+  expect(isCoverName('D:\\Music\\Album\\cover.PNG')).toBe(true);
+  expect(isCoverName('D:\\Music\\Album\\holiday.jpg')).toBe(false);
 });

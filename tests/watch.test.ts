@@ -110,6 +110,20 @@ test('reports nothing after it is closed', async () => {
   expect(changes).toEqual([]);
 });
 
+test('says when a cover picture is put in a folder, without looking through the folder again', { timeout: 20_000 }, async () => {
+  let pictures = 0;
+  watcher.onPicture = () => (pictures += 1);
+  watcher.watch([{ id: 1, path: one }]);
+  await ready([1, one]);
+  await writeFile(path.join(one, 'sub', 'Cover.jpg'), 'x');
+  await writeFile(path.join(one, 'sub', 'Cover.jpg'), 'xy');
+  await writeFile(path.join(one, 'photo.jpg'), 'x');
+  await vi.waitFor(() => expect(pictures).toBe(1), { timeout: 5000, interval: 25 });
+  await wait(LONG_ENOUGH);
+  expect(pictures).toBe(1);
+  expect(changes).toEqual([]);
+});
+
 test('reports only media files and folders', { timeout: 20_000 }, async () => {
   await writeFile(path.join(one, 'sub', 'song.mp3'), 'x');
   watcher.watch([{ id: 1, path: one }]);
