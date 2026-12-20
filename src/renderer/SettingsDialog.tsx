@@ -15,6 +15,7 @@ const KEYS: [string, string][] = [
   ['Ctrl + F', 'Search'],
   ['Alt + Up or Down', 'Move within a playlist'],
   ['Delete', 'Remove from a playlist'],
+  ['Ctrl + Z', 'Undo that, while its message shows'],
 ];
 
 export function SettingsDialog() {

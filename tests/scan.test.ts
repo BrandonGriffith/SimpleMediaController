@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { scanFolder } from '../src/main/scan.ts';
+import { isMediaName, scanFolder } from '../src/main/scan.ts';
 
 let folder: string;
 beforeEach(async () => {
@@ -48,4 +48,21 @@ test('does not follow a link back to the same folder', async () => {
 
 test('reports a folder that is not there', async () => {
   await expect(scanFolder(path.join(folder, 'missing'))).rejects.toThrow();
+});
+
+test('lists files that hold nothing yet separately', async () => {
+  await put('song.mp3', '');
+  await put('code.ts', 'export const answer = 42;');
+  const { files, skipped } = await scanFolder(folder);
+  expect(files).toEqual([]);
+  expect(skipped.map((file) => file.relativePath).sort()).toEqual(['code.ts', 'song.mp3']);
+});
+
+test('can be stopped', async () => {
+  await put('song.mp3');
+  await expect(scanFolder(folder, AbortSignal.abort())).rejects.toThrow();
+});
+
+test('knows media files by name', () => {
+  expect(['a.MP3', 'b.mkv', 'c.txt', 'mp3', 'd.mp3.part'].map(isMediaName)).toEqual([true, true, false, false, false]);
 });

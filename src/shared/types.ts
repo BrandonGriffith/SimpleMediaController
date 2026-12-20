@@ -31,6 +31,12 @@ export interface PlaylistEntry {
   itemId: number;
 }
 
+/** A position in a playlist, counted from 0. */
+export interface PlaylistPlace {
+  itemId: number;
+  at: number;
+}
+
 export interface Playlist {
   id: number;
   name: string;
@@ -98,6 +104,8 @@ export interface AppApi {
   deletePlaylist(playlistId: number): Promise<ActionResult>;
   addToPlaylist(playlistId: number, itemIds: number[]): Promise<ActionResult>;
   removeFromPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
+  /** Undoes a removal. Each place is where the item was in the list before anything was removed. */
+  restoreToPlaylist(playlistId: number, places: PlaylistPlace[]): Promise<ActionResult>;
   /** Takes every entry of the playlist, in the new order. */
   reorderPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
 

@@ -1,5 +1,6 @@
 import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   Availability,
@@ -9,6 +10,7 @@ import type {
   MediaKind,
   Playlist,
   PlaylistEntry,
+  PlaylistPlace,
 } from '../shared/types.ts';
 import { transaction } from './database.ts';
 import { readDetails, type Details } from './details.ts';
@@ -54,6 +56,9 @@ interface FreshFile {
 const SAME_LENGTH_SECONDS = 0.1;
 const READ_AT_ONCE = 4;
 const SAVE_AT_ONCE = 25;
+/** A file changed more recently than this may still be being copied in. */
+const SETTLE_MS = 1500;
+const LONGEST_RETRY_MS = 15_000;
 const HISTORY_SHOWN = 500;
 const LONGEST_NAME = 200;
 
@@ -62,6 +67,12 @@ const REACHABLE = `SELECT l.item_id, max(f.online) AS online FROM locations l JO
   WHERE l.present = 1 AND f.active = 1`;
 
 const isThere = (file: string) => access(file).then(() => true, () => false);
+
+/** Whether the file is still as it was when its folder was listed. */
+async function isAsListed(full: string, file: FoundFile): Promise<boolean> {
+  const { size, mtimeMs } = await stat(full);
+  return size === file.size && Math.trunc(mtimeMs) === file.modifiedMs;
+}
 
 const availabilityOf = (online: number | null): Availability =>
   online === null ? 'gone' : online ? 'available' : 'offline';
@@ -90,10 +101,16 @@ export class Library {
   onProgress: (() => void) | null = null;
   private readonly order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   private queue: Promise<unknown> = Promise.resolve();
+  private running: { folderId: number; stop: AbortController } | null = null;
+  /** Folders with files that were still changing, and how many scans in a row found some. */
+  private readonly unsettled = new Map<number, { tries: number; timer: NodeJS.Timeout }>();
+  /** Items whose file now has other contents. */
+  private readonly replaced = new Set<number>();
 
   constructor(
     private readonly db: DatabaseSync,
     private readonly drives: Drives = windowsDrives,
+    private readonly settleMs = SETTLE_MS,
   ) {}
 
   /** Scans run one at a time, so they can't work from each other's half-finished results. */
@@ -120,12 +137,14 @@ export class Library {
     });
   }
 
-  /** Only hides the folder. What was known about its files is kept. */
-  removeFolder(folderId: number): Promise<void> {
-    return this.inOrder(async () => {
-      checkIds([folderId]);
-      this.db.prepare('UPDATE folders SET active = 0 WHERE id = ?').run(folderId);
-    });
+  /** Only hides the folder. What was known about its files is kept. Doesn't wait for scans. */
+  async removeFolder(folderId: number): Promise<void> {
+    checkIds([folderId]);
+    const hide = () => this.db.prepare('UPDATE folders SET active = 0 WHERE id = ?').run(folderId);
+    hide();
+    if (this.running?.folderId === folderId) this.running.stop.abort();
+    // Again in its turn, in case the same folder was already waiting to be added.
+    this.inOrder(async () => hide()).catch(() => {});
   }
 
   private activeFolders(): number[] {
@@ -172,12 +191,24 @@ export class Library {
     return null;
   }
 
+  /** Ends quietly, without saving anything more, if the folder is removed meanwhile. */
   private async scan(folderId: number): Promise<void> {
-    const folder = this.db.prepare('SELECT * FROM folders WHERE id = ?').get(folderId) as FolderRow | undefined;
+    const stop = new AbortController();
+    this.running = { folderId, stop };
+    try {
+      await this.scanUntil(folderId, stop.signal);
+    } finally {
+      this.running = null;
+    }
+  }
+
+  private async scanUntil(folderId: number, signal: AbortSignal): Promise<void> {
+    const folder = this.db.prepare('SELECT * FROM folders WHERE id = ? AND active = 1').get(folderId) as FolderRow | undefined;
     if (!folder) return;
     const base = await this.locate(folder);
     let found: FolderScan | null = null;
-    if (base) found = await scanFolder(base).catch(() => null);
+    if (base) found = await scanFolder(base, signal).catch(() => null);
+    if (signal.aborted) return;
     if (!base || !found) {
       // Unplugged or unreachable is not the same as deleted: leave its files alone.
       this.db.prepare('UPDATE folders SET online = 0 WHERE id = ?').run(folderId);
@@ -208,38 +239,91 @@ export class Library {
       }
     });
 
-    const changed = found.files.filter((file) => !unchanged(file));
+    const listedAt = Date.now();
+    // A time far in the future says nothing about when the file was changed.
+    const isRecent = (file: FoundFile) => Math.abs(listedAt - file.modifiedMs) < this.settleMs;
+    const unsettled = found.skipped.filter(isRecent).map((file) => file.relativePath);
+    const toRead = found.files.filter((file) => !unchanged(file));
+    const recent = toRead.filter(isRecent);
+    const changed = [...toRead.filter((file) => !isRecent(file)), ...recent];
+    let waited = recent.length === 0;
     for (let start = 0; start < changed.length; start += SAVE_AT_ONCE) {
       // Files are read before the transaction, so the database is only locked for the quick part.
       const waiting = changed.slice(start, start + SAVE_AT_ONCE);
+      if (!waited && waiting.includes(recent[0]!)) {
+        // Long enough to see whether the recent files are still changing.
+        await pause(Math.max(0, listedAt + this.settleMs - Date.now()), undefined, { signal }).catch(() => {});
+        waited = true;
+      }
       const fresh: FreshFile[] = [];
       await Promise.all(
         Array.from({ length: READ_AT_ONCE }, async () => {
-          for (let file = waiting.shift(); file; file = waiting.shift()) {
+          for (let file = waiting.shift(); file && !signal.aborted; file = waiting.shift()) {
             const full = path.join(base, file.relativePath);
             try {
-              fresh.push({ file, print: await fingerprint(full), details: await readDetails(full) });
+              const read = (await isAsListed(full, file))
+                ? { file, print: await fingerprint(full), details: await readDetails(full) }
+                : null;
+              if (read && (await isAsListed(full, file))) fresh.push(read);
+              else unsettled.push(file.relativePath);
             } catch {
-              found.unreadable.push(file.relativePath);
+              // A file can be locked while it is copied in.
+              (isRecent(file) ? unsettled : found.unreadable).push(file.relativePath);
             }
           }
         }),
       );
+      if (signal.aborted) return;
       if (fresh.length === 0) continue;
       this.saveFiles(folderId, fresh, known);
       for (const { file } of fresh) seen.add(file.relativePath.toLowerCase());
       this.onProgress?.();
+      if (signal.aborted) return;
     }
 
     // Last, so a file that only moved within the folder is never shown as gone.
-    const unreadable = found.unreadable.map((name) => name.toLowerCase());
+    const unreadable = [...found.unreadable, ...unsettled].map((name) => name.toLowerCase());
     transaction(this.db, () => {
       const markMissing = this.db.prepare('UPDATE locations SET present = 0 WHERE folder_id = ? AND relative_path = ?');
       for (const [key, location] of known) {
         const unsure = unreadable.some((name) => key === name || key.startsWith(name + path.sep));
         if (!seen.has(key) && !unsure) markMissing.run(folderId, location.relative_path);
       }
+      // A replaced item may turn out to be one of the files that could not be read yet.
+      if (unsettled.length === 0) this.forgetReplaced();
     });
+    this.lookAgain(folderId, unsettled.length > 0);
+  }
+
+  /** Clears away items, such as half-copied files, that no file or list refers to any more. */
+  private forgetReplaced(): void {
+    const forget = this.db.prepare(
+      `DELETE FROM items WHERE id = ? AND favorite = 0
+         AND NOT EXISTS (SELECT 1 FROM locations WHERE item_id = items.id)
+         AND NOT EXISTS (SELECT 1 FROM playlist_items WHERE item_id = items.id)
+         AND NOT EXISTS (SELECT 1 FROM history WHERE item_id = items.id)`,
+    );
+    for (const id of this.replaced) forget.run(id);
+    this.replaced.clear();
+  }
+
+  /** Scans again soon if files were still changing, less and less often while they keep changing. */
+  private lookAgain(folderId: number, needed: boolean): void {
+    const before = this.unsettled.get(folderId);
+    clearTimeout(before?.timer);
+    this.unsettled.delete(folderId);
+    if (!needed) return;
+    const tries = before?.tries ?? 0;
+    const timer = setTimeout(
+      () => {
+        this.rescan(folderId)
+          .then(() => this.onProgress?.())
+          // The library may have been closed. Otherwise the next scan tries again.
+          .catch(() => {});
+      },
+      Math.min(this.settleMs * 2 ** tries, LONGEST_RETRY_MS),
+    );
+    this.unsettled.set(folderId, { tries: tries + 1, timer: timer.unref() });
   }
 
   private saveFiles(folderId: number, files: FreshFile[], known: Map<string, LocationRow>): void {
@@ -257,7 +341,9 @@ export class Library {
         const name = known.get(file.relativePath.toLowerCase())?.relative_path;
         const before =
           name === undefined ? undefined : (locationAt.get(folderId, name) as { id: number; item_id: number } | undefined);
-        const values = [this.identify(file, print, details, before?.item_id), file.relativePath, file.size, file.modifiedMs];
+        const itemId = this.identify(file, print, details, before?.item_id);
+        if (before && before.item_id !== itemId) this.replaced.add(before.item_id);
+        const values = [itemId, file.relativePath, file.size, file.modifiedMs];
         if (before) updateLocation.run(...values, before.id);
         else addLocation.run(...values, folderId);
       }
@@ -411,10 +497,17 @@ export class Library {
     return null;
   }
 
-  recordOpened(itemId: number): void {
-    checkIds([itemId]);
-    this.look(itemId);
-    this.db.prepare('INSERT INTO history (item_id, opened_at) VALUES (?, ?)').run(itemId, Date.now());
+  /** Takes one item, or a list in the order it is played. All or none. */
+  recordOpened(itemIds: number | number[]): void {
+    const ids = checkIds(Array.isArray(itemIds) ? itemIds : [itemIds]);
+    const now = Date.now();
+    transaction(this.db, () => {
+      const add = this.db.prepare('INSERT INTO history (item_id, opened_at) VALUES (?, ?)');
+      for (const id of ids) {
+        this.look(id);
+        add.run(id, now);
+      }
+    });
   }
 
   /** Newest first. */
@@ -486,6 +579,25 @@ export class Library {
     });
   }
 
+  /** Undoes a removal. Each place is where the item was in the list before anything was removed. */
+  restoreToPlaylist(playlistId: number, places: PlaylistPlace[]): void {
+    if (!Array.isArray(places)) throw confused();
+    checkIds(places.flatMap((place) => [place?.itemId, place?.at]));
+    if (places.some((place) => place.at < 0)) throw confused();
+    this.changePlaylist(playlistId, () => {
+      const rows = this.db
+        .prepare('SELECT id FROM playlist_items WHERE playlist_id = ? ORDER BY position')
+        .all(playlistId) as { id: number }[];
+      const order = rows.map((row) => row.id);
+      const add = this.db.prepare('INSERT INTO playlist_items (playlist_id, item_id, position) VALUES (?, ?, 0) RETURNING id');
+      for (const { itemId, at } of [...places].sort((a, b) => a.at - b.at)) {
+        this.look(itemId);
+        order.splice(at, 0, (add.get(playlistId, itemId) as { id: number }).id);
+      }
+      this.arrange(order);
+    });
+  }
+
   /** Takes every entry of the playlist, in the new order. */
   reorderPlaylist(playlistId: number, entryIds: number[]): void {
     const given = new Set(checkIds(entryIds));
@@ -494,9 +606,13 @@ export class Library {
       if (entryIds.length !== current.length || !current.every(({ id }) => given.has(id))) {
         throw new Error('That playlist has changed. Please try again.');
       }
-      const move = this.db.prepare('UPDATE playlist_items SET position = ? WHERE id = ?');
-      entryIds.forEach((id, position) => move.run(position, id));
+      this.arrange(entryIds);
     });
+  }
+
+  private arrange(entryIds: number[]): void {
+    const move = this.db.prepare('UPDATE playlist_items SET position = ? WHERE id = ?');
+    entryIds.forEach((id, position) => move.run(position, id));
   }
 
   private changePlaylist(playlistId: number, work: () => void): void {

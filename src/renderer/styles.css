@@ -94,7 +94,12 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; container: 
 .banner.problem { background: light-dark(#fde7e5, #47232a); color: light-dark(#7c1a14, #ffdcd9); }
 .banner button.plain { color: inherit; }
 .note { position: fixed; z-index: 5; right: 20px; bottom: 20px; left: 20px; text-align: center; pointer-events: none; }
-.note span { display: inline-block; max-width: 100%; padding: 8px 16px; overflow: hidden; border-radius: 8px; background: light-dark(#262b36, #e9ebf0); box-shadow: var(--shadow); color: light-dark(#ffffff, #1b1e25); text-overflow: ellipsis; white-space: nowrap; }
+.note-box { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 16px; border-radius: 8px; background: light-dark(#262b36, #e9ebf0); box-shadow: var(--shadow); color: light-dark(#ffffff, #1b1e25); }
+.note-box.with-undo { padding-right: 10px; pointer-events: auto; }
+.note-box span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The note is dark in the light theme and light in the dark one, so its button is too. */
+.note-box button.link { color: light-dark(#8db6ff, #1f5ac4); font-weight: 600; }
+.note-box button.link:focus-visible { outline-color: currentColor; }
 
 /* Above the list */
 .view-header { flex: none; padding: 14px 18px 6px; border-bottom: 1px solid var(--line); }
@@ -121,6 +126,7 @@ h1 { min-width: 0; overflow: hidden; font-size: 22px; font-weight: 600; line-hei
 .empty h2 { font-size: 17px; font-weight: 600; }
 .empty p { max-width: 400px; color: var(--muted); }
 .empty button { margin-top: 10px; }
+.empty.broken { justify-content: center; height: 100%; padding-block: 20px; }
 .welcome .icon { width: 44px; height: 44px; stroke-width: 1.2; color: var(--accent-text); }
 
 /* List and pictures. MediaList.tsx relies on these sizes. */

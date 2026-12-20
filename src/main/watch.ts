@@ -1,9 +1,8 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
+import { isMediaName, isSkippedFolder } from './scan.ts';
 
-/** Same list as in scan.ts. */
-const SKIP_FOLDERS = new Set(['$recycle.bin', 'system volume information', 'node_modules', '.git']);
 const SETTLED_MS = 60_000;
 
 interface Watched {
@@ -25,7 +24,7 @@ interface Pending {
 }
 
 /**
- * Says when something changed in a folder. Windows watches each folder with everything in it through a
+ * Says when music, videos or subfolders changed in a folder. Windows watches each folder with everything in it through a
  * single handle. Folders can still be renamed or deleted, but "Safely remove" for a USB drive may say
  * the drive is in use until the app closes or the drive's folders are removed from the app.
  */
@@ -97,8 +96,7 @@ export class FolderWatcher {
       entry.watcher = watch(folder, {
         ignoreInitial: true,
         followSymlinks: false,
-        ignored: (file) =>
-          path.relative(folder, file).split(path.sep).some((part) => SKIP_FOLDERS.has(part.toLowerCase())),
+        ignored: (file) => path.relative(folder, file).split(path.sep).some(isSkippedFolder),
       });
     } catch {
       return this.drop(id, entry);
@@ -107,7 +105,7 @@ export class FolderWatcher {
       if (this.watched.get(id) !== entry) return;
       // The folder itself is gone, and the watcher would hold on to the one above it.
       if (event === 'unlinkDir' && path.relative(folder, changed) === '') this.drop(id, entry);
-      this.changed(id);
+      if (event === 'addDir' || event === 'unlinkDir' || isMediaName(changed)) this.changed(id);
     });
     entry.watcher.on('error', (error) => {
       if (this.watched.get(id) !== entry || isOnlyInside(folder, error)) return;

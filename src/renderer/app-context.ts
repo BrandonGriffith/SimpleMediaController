@@ -10,8 +10,8 @@ export interface AppContextValue {
   run(action: Promise<ActionResult>): Promise<boolean>;
   problem: string;
   dismissProblem(): void;
-  /** A short note that something worked, which goes away by itself. */
-  say(message: string): void;
+  /** A short note that something worked, which goes away by itself. With undo, it has an Undo button and stays longer. */
+  say(message: string, undo?: () => void): void;
   showMenu(menu: MenuRequest): void;
   showDialog(dialog: ReactNode): void;
   closeDialog(): void;
