@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from './app-context.ts';
 import { dragOut } from './drag-out.ts';
+import { checkForChanges } from './pictures.ts';
 import { Icon } from './Icons.tsx';
 import { withUndo } from './undo.ts';
 import { MediaList } from './MediaList.tsx';
@@ -87,7 +88,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'F5' || event.repeat || document.querySelector('dialog[open], .menu')) return;
       event.preventDefault();
-      if (canCheck) void run(window.media.rescan());
+      if (canCheck) checkForChanges(run);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -116,6 +117,13 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   }
 
   const clearHistory = () => withUndo(app, window.media.clearHistory(), 'Cleared the history', 'Put the history back');
+  // Each row of a play is keyed by the play's number plus its place in it.
+  function removeFromHistory(targets: Row[]) {
+    const places = targets.filter((row) => row.play !== undefined).map((row) => ({ play: row.play!, at: row.key - row.play! }));
+    if (places.length === 0) return;
+    const what = places.length === 1 ? `“${targets[0]!.item.title}”` : count(places.length);
+    void withUndo(app, window.media.removeFromHistory(places), `Removed ${what} from the history`, `Put back ${what}`);
+  }
 
   function toggleList(row: Row) {
     const next = new Set(openLists);
@@ -124,6 +132,8 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   }
 
   const itemIds = (from: Row[]) => [...new Set(from.map((row) => row.item.id))];
+  // A song in a playlist twice plays twice. In history it plays once, however often it was played before.
+  const itemIdsInOrder = (from: Row[]) => (view === 'history' ? itemIds(from) : from.map((row) => row.item.id));
   function dragOutOf(row: Row) {
     const targets = (selection.keys.has(row.key) ? chosen : rowsOf(row)).filter(isAvailable);
     if (targets.length > 0) void dragOut(itemIds(targets), run);
@@ -190,6 +200,14 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
         { label: 'Show in folder', disabled: !open, action: () => run(window.media.showInFolder(item.id)) },
         null,
       );
+    } else {
+      // Played in the order shown, as Play does with a selection.
+      const playable = itemIdsInOrder(targets.filter(isAvailable));
+      entries.push(
+        { label: 'Play', disabled: playable.length === 0, action: () => run(window.media.playList(playable, false)) },
+        { label: 'Shuffle', disabled: playable.length === 0, action: () => run(window.media.playList(playable, true)) },
+        null,
+      );
     }
     entries.push(
       { label: allFavorites ? 'Unfavorite' : 'Favorite', shortcut: 'F', action: () => favorite(targets, !allFavorites) },
@@ -202,6 +220,9 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
         { label: 'Move down', shortcut: 'Alt+Down', disabled: !canMove, action: () => step(targets, 1) },
         { label: 'Remove from playlist', shortcut: 'Delete', action: () => void remove(targets) },
       );
+    }
+    if (view === 'history') {
+      entries.push(null, { label: 'Remove from history', shortcut: 'Delete', action: () => removeFromHistory(targets) });
     }
     const canLink = single && !open;
     const canForget = targets.every((each) => each.item.availability === 'gone');
@@ -413,7 +434,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
             void favorite(selection.keys.has(row.key) ? chosen : rowsOf(row), value);
           }}
           onMenu={openMenu}
-          onRemove={playlist && (() => void remove(chosen))}
+          onRemove={playlist ? () => void remove(chosen) : view === 'history' ? () => removeFromHistory(chosen) : undefined}
           onMove={canMove ? move : undefined}
           onStep={canMove ? (by) => step(chosen, by) : undefined}
           onDragOut={dragOutOf}

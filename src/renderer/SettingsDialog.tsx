@@ -18,7 +18,7 @@ const KEYS: [string, string][] = [
   ['Ctrl + Plus or Minus', 'Make everything larger or smaller'],
   ['Ctrl + 0', 'Go back to the normal size'],
   ['Alt + Up or Down', 'Move within a playlist'],
-  ['Delete', 'Remove from a playlist'],
+  ['Delete', 'Remove from a playlist or the history'],
   ['Ctrl + Z', 'Undo that, while its message shows'],
 ];
 

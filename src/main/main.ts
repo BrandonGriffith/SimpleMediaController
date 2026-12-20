@@ -9,7 +9,7 @@ import type { ActionResult, CreateResult, SaveResult, FileList, LibraryItem, Lib
 import { Crashes } from './crashes.ts';
 import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
 import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy } from './database.ts';
-import { Library, type DeletedPlaylist, type ForgottenItems, type HistoryLine } from './library.ts';
+import { Library, type DeletedPlaylist, type ForgottenItems, type HistoryLine, type RemovedHistory } from './library.ts';
 import { openWith } from './open-with.ts';
 import { pathOf } from './address.ts';
 import { Profiles } from './profiles.ts';
@@ -255,9 +255,20 @@ handle('add-folders', async (paths: string[]): Promise<ActionResult> => {
   if (!result.ok || left === 0) return result;
   return failed(`The folders were added. ${left === 1 ? 'One file was' : `${left} files were`} left out: only folders can be added.`);
 });
-handle('rescan', () => {
+handle('open-folder', async (folderId: number): Promise<ActionResult> => {
+  const folder = current().library.folders().find((each) => each.id === folderId);
+  if (!folder) return failed('That folder is no longer in the library.');
+  if (!folder.online) return failed('That folder can’t be reached right now. Is its drive plugged in?');
+  // Automated checks don't open windows.
+  if (testData) return { ok: true };
+  const problem = await shell.openPath(folder.path);
+  return problem ? failed(`Windows could not open it: ${problem}`) : { ok: true };
+});
+handle('rescan', (folderId?: number) => {
   const profile = current();
-  return scanning(profile, () => profile.library.rescan());
+  if (folderId !== undefined && !isId(folderId)) return failed('Please try again.');
+  profile.thumbnails.lookAgain();
+  return scanning(profile, () => profile.library.rescan(folderId));
 });
 
 const isId = (value: unknown): value is number => Number.isSafeInteger(value);
@@ -321,7 +332,8 @@ handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionR
   const player = (testData && process.env.SMC_TEST_PLAYER) || chosen || (await findVlc());
   if (!player) return failed('VLC was not found on this PC. You can choose another player in Settings.');
   try {
-    await playPlaylist(player, queue.map(({ file }) => file));
+    const tracks = library.tracksOf(queue.map(({ itemId }) => itemId));
+    await playPlaylist(player, queue.map(({ file }, at) => ({ file, ...tracks[at] })));
   } catch (error) {
     return failed(`The player could not be started: ${(error as NodeJS.ErrnoException).code ?? 'unknown problem'}.`);
   }
@@ -363,7 +375,8 @@ handle('save-playlist-file', async (playlistId: number): Promise<SaveResult> => 
   }
   const files = await profile.library.findCopies(contents.itemIds, () => stillOpen(profile));
   if (!stillOpen(profile)) return { ok: true, saved: null, left: 0 };
-  const found = files.filter((each): each is string => each !== null);
+  const tracks = profile.library.tracksOf(contents.itemIds);
+  const found = files.flatMap((each, at) => (each === null ? [] : [{ file: each, ...tracks[at] }]));
   if (found.length === 0) return failed('None of the songs or videos in that playlist can be reached right now, so nothing was saved.');
   try {
     await writeFile(file, buildPlaylist(found, true), 'utf8');
@@ -413,6 +426,12 @@ handle('reorder-playlist', (id: number, entryIds: number[]) => change(() => curr
 
 // Older plays bring their items, so everything is read again.
 handle('show-older-history', () => change(() => current().library.showOlderHistory()));
+handle('remove-from-history', (places: { play: number; at: number }[]) => {
+  const { library } = current();
+  let removed: RemovedHistory | null = null;
+  const result = change(() => (removed = library.removeFromHistory(places)));
+  return result.ok ? offerUndo(() => library.putBackHistory(removed!)) : result;
+});
 handle('clear-history', () => {
   const { library } = current();
   let cleared: HistoryLine[] = [];

@@ -55,6 +55,11 @@ export class Thumbnails {
     return started;
   }
 
+  /** Tries again for items that had no picture, as one may have been put beside them since. */
+  lookAgain(): void {
+    this.withoutPicture.clear();
+  }
+
   /** Deletes the pictures of items that no longer exist. */
   async forget(ids: number[]): Promise<void> {
     await Promise.all(ids.map((id) => this.removeOlder(id, '')));

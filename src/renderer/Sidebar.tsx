@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { LibraryFolder } from '../shared/types.ts';
 import { useApp } from './app-context.ts';
 import { Icon, type IconName } from './Icons.tsx';
+import { checkForChanges } from './pictures.ts';
 import { withUndo } from './undo.ts';
 import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
 import { profileMenu } from './profiles.tsx';
@@ -112,7 +113,7 @@ export function Sidebar({ view }: { view: ViewId }) {
                 aria-keyshortcuts="F5"
                 title="Check for changes (F5)"
                 disabled={state.scanning || state.folders.length === 0}
-                onClick={() => run(window.media.rescan())}
+                onClick={() => checkForChanges(run)}
               >
                 <Icon name="refresh" />
               </button>
@@ -123,7 +124,29 @@ export function Sidebar({ view }: { view: ViewId }) {
             {state.folders.length === 0 && <p className="hint">No folders yet</p>}
             <ul>
               {state.folders.map((folder) => (
-                <li key={folder.id} className="folder" title={folder.path}>
+                <li
+                  key={folder.id}
+                  className="folder"
+                  title={folder.path}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    showMenu({
+                      label: folderName(folder.path),
+                      entries: [
+                        { label: 'Open in File Explorer', disabled: !folder.online, action: () => run(window.media.openFolder(folder.id)) },
+                        {
+                          label: 'Check this folder for changes',
+                          disabled: !folder.online || state.scanning,
+                          action: () => checkForChanges(run, folder.id),
+                        },
+                        null,
+                        { label: 'Remove folder', action: () => remove(folder) },
+                      ],
+                      x: event.clientX,
+                      y: event.clientY,
+                    });
+                  }}
+                >
                   <Icon name="folder" />
                   <div>
                     <span className="folder-name">{folderName(folder.path)}</span>

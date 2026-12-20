@@ -135,7 +135,9 @@ export interface AppApi {
   removeFolder(folderId: number): Promise<UndoResult>;
   /** Folders dragged onto the window from File Explorer. */
   addDroppedFolders(files: File[]): Promise<ActionResult>;
-  rescan(): Promise<ActionResult>;
+  openFolder(folderId: number): Promise<ActionResult>;
+  /** One folder, or all of them. */
+  rescan(folderId?: number): Promise<ActionResult>;
 
   openItem(itemId: number): Promise<ActionResult>;
   /** Shows the Windows "Open with" window. */
@@ -161,6 +163,8 @@ export interface AppApi {
   reorderPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
 
   showOlderHistory(): Promise<ActionResult>;
+  /** Each line is named by its play and its place in that play. */
+  removeFromHistory(places: { play: number; at: number }[]): Promise<UndoResult>;
   clearHistory(): Promise<UndoResult>;
   /** Undoes the last deleted playlist or cleared history. */
   undo(token: number): Promise<ActionResult>;
