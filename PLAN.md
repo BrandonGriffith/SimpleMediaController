@@ -1,0 +1,151 @@
+# Simple Media Controller: plan
+
+Written 2026-12-19. Steps 1 and 2 are built and tested; step 3 is next. Start the app with `npm start`; run the tests with `npm test`.
+
+## What it does
+
+A Windows desktop app. You point it at any folders you like, and it shows all the videos and music inside them in one library. Double-click one and it opens in whatever program Windows normally uses for it, such as VLC. You can mark favorites and build playlists. It remembers how you organized things even if a folder is removed, moved, renamed or unplugged, and puts everything back when the files return.
+
+The app organizes; it does not play anything itself (the user's decision, 2026-12-19).
+
+It never changes, moves or deletes your media files. It only reads them.
+
+## The key idea: remember the file, not its location
+
+Most players remember `D:\Music\song.mp3`. Remove the folder and the favorite is gone. This app keeps two separate records:
+
+- **Item**: the song or video itself. Favorites, playlists and history attach here.
+- **Location**: where a copy of it was seen. An item can have several, or none right now.
+
+Each item gets a **fingerprint**: its size plus a hash of 16 small samples spread from start to end. Sampling keeps this quick even for large videos.
+
+### What happens when...
+
+| Situation | Result |
+|---|---|
+| You remove a folder from the app | Its items leave the main library. They stay in Favorites and playlists, greyed out or hidden, whichever you set. History is kept. |
+| You add the folder back | Fingerprints match, and everything returns to where it was. |
+| You rename or move a file or folder | Recognized as the same item once its new location is scanned. |
+| The same file is in two folders | One library entry with two locations. Opening it uses whichever copy is available. |
+| A drive is unplugged | Items show as "offline". Nothing is treated as deleted. |
+| A drive comes back with another letter | Recognized, because the drive's own ID is stored, not just its letter. |
+| You edit a song's tags (same path, similar length) | Kept as the same item, with a new fingerprint. |
+| A different file takes over an old name | Treated as a new item. The old one is still remembered. |
+| A playlist contains a missing file | Greyed out in its place, or hidden if you set that. Left out when the playlist is played. |
+
+Known limit: if a file is both moved **and** changed (for example, converted to another format) while the app isn't watching, it looks new. A "this is the same as..." button lets you link the two by hand.
+
+Forgetting an item for good is always a separate, deliberate action with a confirmation.
+
+## Features
+
+**First version**
+- Add and remove folders, including subfolders; watch them for changes
+- One library with All, Music and Videos views, search, sort and filters
+- Double-click to open a file in its normal Windows program
+- "Open with..." and "Show in folder" on right-click
+- Play a whole playlist: the app hands the list to your player as a standard playlist file (M3U), in order or shuffled
+- Favorites
+- Playlists: create, rename, reorder by dragging, delete
+- History of what you opened and when, and "Recently added"
+- Remembering everything in the table above
+
+**Later, in rough order of value**
+- Smart playlists, such as "favorites not played in a month"
+- Your own tags and star ratings
+- Finding duplicates
+- Importing existing playlists (M3U)
+- Watching from your phone on the home network
+
+**Not planned:** a built-in player, streaming services, downloading media, accounts or cloud sync.
+
+## How it's built
+
+| Part | Choice | Why |
+|---|---|---|
+| App shell | Electron | Real folder picker, can open files in their normal program, and runs on JavaScript like TaskKeeper |
+| Screens | React + Vite + TypeScript | React and Vite are already used in TaskKeeper |
+| Storage | SQLite, the database built into Electron (`node:sqlite`) | Nothing to install, one local file, no server, and it protects saves against crashes |
+| Song and video details | `music-metadata`, `ffprobe` | Titles, artists, album art, length, format |
+| Video thumbnails | `ffmpeg` | Already on this PC. If it's ever missing, the app still works, with plain icons instead |
+| Folder watching | `chokidar`, plus a rescan at startup | The rescan catches changes made while the app was closed |
+
+Scanning runs in the background, so the window stays responsive and files appear as they are found. Long lists only draw the rows on screen.
+
+### Packages
+
+- Exact versions only, at least 14 days old when chosen, from the official npm registry. Install with `npm ci`. Packages can't run setup scripts (`.npmrc`).
+- Electron's program file (45.6.1) is a separate download with no digital signature. The user allowed this version on 2026-12-19, after its hash matched and virus scans were clean. Ask again before changing version. `npm ci` removes it, and it must then be put back with the same checks.
+- No packaging tools (`electron-builder`, Electron Forge, Electron Packager). The user decided on 2026-12-19 that the app always runs from its project folder and is never packaged.
+
+### Data
+
+The user's decision (2026-12-19): use the database built into Electron, and don't install a separate one. Tested in Electron 45.6.1: SQLite 3.54.1 and its text search both work.
+
+Everything is in one file in `SimpleMediaController Data` in the user's home folder, outside the project so it can't end up on GitHub:
+
+- `items`: kind, title, artist, album, length, favorite
+- `fingerprints`: every fingerprint an item has had, so copies from before a tag edit still match
+- `locations`: item, folder, path inside it, size, modified time, present or not
+- `folders`: path, drive ID, active or removed, online or offline
+- `settings`: such as whether unavailable files are hidden
+- `playlists` and `playlist_items` (with order)
+- `history`: item, when it was opened
+
+Safeguards:
+
+- Related changes are saved together or not at all, so a crash can't leave half a change.
+- Dated backups go to `Documents\SimpleMediaController backups`: one a day, made at startup and when the app closes, keeping the newest 14.
+- If the file is ever damaged, it is set aside, never overwritten, and the newest good backup is loaded with a message saying so.
+- Only one copy of the app runs at a time.
+
+Entries are marked, not deleted, when files or folders go away.
+
+Privacy (the user's decision, 2026-12-19):
+
+- **Claude must not read the real database, its backups, or anything else in the data folder.** Work and test only with made-up data in a separate folder (`SMC_DATA_DIR`). If a problem seems to need the real one, ask first. `.claude/settings.local.json` blocks Claude's file tools from both folders; it can't catch every command or script, so this rule still applies to those, and to running the app on the real data.
+- The app sends nothing to the internet, and its messages and error logs don't include file names.
+- The window's page is loaded from files, not from a local web server. Ad blockers can add their own script to pages served over http, and that script could see what is on screen.
+- The file isn't encrypted: other programs running under the user's Windows account could read it.
+
+### Opening files
+
+- **One file:** Windows opens it with its default program, the same as double-clicking it in File Explorer. Any format works if you have a program for it, and changing the default in Windows changes it here too.
+- **A playlist:** the app writes a temporary M3U file and opens it in VLC, which is installed, or another player you pick in settings. It opens VLC directly, because Windows may open playlist files in its own Media Player. The playlist gets its own VLC window with repeat and shuffle off, because either one, if turned on in VLC, would spoil the order. The saved VLC settings aren't changed.
+
+Because playback happens in another program, the app knows that you opened something but not how much you watched. Pausing, volume and resuming belong to that player.
+
+`.ts` can be a video or a TypeScript code file, so the app checks inside before listing one.
+
+## Steps
+
+Each step ends with something you can open and try.
+
+1. **Prove the risky parts.** A bare window that picks a folder, opens a file in its normal program, and sends a short playlist to VLC, including names with unusual characters.
+2. **Library and memory.** Scanning, fingerprints, database, backups, add/remove folders. Automated tests cover every row of the "What happens when" table, plus a crash during a save and a damaged database file. They use made-up files and a separate test database, never the real one, and the database tests run inside Electron. This comes before the screens because everything depends on it.
+3. **Browse and open.** Library views, search, thumbnails, double-click to open.
+4. **Organize.** Favorites, playlists and playing them, history, and the greyed-out or hidden setting.
+5. **Make it solid.** Folder watching, offline drives, a test with a few thousand generated files (the user expects a couple hundred at most).
+6. **Easy start.** A desktop file you double-click that runs `npm start` for you, like the TaskKeeper one. No installer and no packaged program.
+
+## First version is done when
+
+- Adding, removing and re-adding a folder restores every favorite, playlist position and history entry.
+- The same holds after renaming the folder or moving it to another drive.
+- An unplugged drive loses nothing.
+- Double-clicking opens the same program File Explorer would.
+- A playlist plays in order in VLC, without its missing files.
+- The window stays responsive during a large scan.
+- No media file is ever modified.
+
+## Assumptions to correct if wrong
+
+- Desktop app for this PC only, used by one person
+- Music and video only, no photos
+- Dark look by default, with a light option
+
+## Decided with the user (2026-12-19)
+
+- Files open in whatever program Windows has set as the default. Playlists go to VLC.
+- Files that are missing or whose folder was removed stay in Favorites and playlists, greyed out. A setting switches between showing them greyed out and hiding them completely. Hiding never removes them.
+- Double-clicking plays only that file. Lists get a separate "Play all" button.
