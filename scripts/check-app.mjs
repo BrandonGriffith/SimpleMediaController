@@ -206,6 +206,13 @@ async function checkSmallLibrary() {
   await app.until(async () => (await app.state()).history.length > 0, 3000);
   const historyAfter = JSON.stringify((await app.state()).history.map((entry) => entry.itemIds));
   check('clearing the history can be undone', emptied && historyAfter === historyBefore, { historyBefore, historyAfter });
+  const playsNow = async () => JSON.stringify((await app.state()).history.map((entry) => entry.itemIds));
+  await app.click(`document.querySelector('#row-0')`);
+  await app.press('Delete', 'Delete', 46);
+  const lessHistory = await app.until(async () => (await playsNow()) !== historyBefore, 3000);
+  await app.click(button('Undo'));
+  const sameHistory = await app.until(async () => (await playsNow()) === historyBefore, 3000);
+  check('a line can be removed from the history, and put back', lessHistory && sameHistory, await playsNow());
 
   // Removing from a playlist, and undoing it
   await app.run(`window.media.createPlaylist('Mix', [${ids}])`);
@@ -239,8 +246,12 @@ async function checkSmallLibrary() {
   const menu = await app.run(`[...document.querySelectorAll('[role=menuitem]')].map((each) => each.textContent.trim()).join('|')`);
   check('a playlist can be played from the sidebar', menu.startsWith('Play|Shuffle|Save as playlist file'), menu);
   await app.click(button('Save as playlist file'));
-  const wrote = await app.until(() => existsSync(savedList), 3000);
-  const savedLines = wrote ? readFileSync(savedList, 'utf8').split('\r\n').filter((line) => line && !line.startsWith('#')) : [];
+  // The file appears before it is written, so it is read until it is all there.
+  const pathsSaved = () => (existsSync(savedList) ? readFileSync(savedList, 'utf8').split('\r\n').filter((line) => line && !line.startsWith('#')) : []);
+  await app.until(() => pathsSaved().length >= 4, 3000);
+  const savedLines = pathsSaved();
+  const named = readFileSync(savedList, 'utf8').includes('#EXTINF:2,song 1\r\n');
+  check('a saved playlist names each song and its length', named, readFileSync(savedList, 'utf8').slice(0, 120));
   check('a playlist can be saved as a file', savedLines.length === 4 && savedLines.every((line, at) => line === path.join(small, `song ${at + 1}.wav`)), savedLines);
   const info = await app.run(`document.querySelector('.amount').textContent`);
   check('the total time is shown', /^4 items, 1 min$/.test(info), info);
@@ -295,15 +306,41 @@ async function checkSmallLibrary() {
     return history.length === listsBefore + 1 && history[0].itemIds.length === 3;
   }, 5000);
   check('Enter with several rows chosen plays them as one list', playedChosen, (await app.state()).history[0]);
+  await app.run(`document.querySelector('#row-0').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 200 }))`);
+  const severalMenu = await app.run(`[...document.querySelectorAll('[role=menuitem]')].map((each) => each.textContent.trim()).join('|')`);
+  check('several chosen files can be played from the menu', severalMenu.startsWith('Play|Shuffle|'), severalMenu);
+  await app.press('Escape', 'Escape', 27);
   await app.press('Escape', 'Escape', 27);
 
   // Dragging a row hands its file to Windows.
   await app.click(`document.querySelector('#row-1')`);
   const draggable = await app.run(`document.querySelector('#row-1').draggable`);
   await app.run(`document.querySelector('#row-1').dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true }))`);
-  const dragged = (await app.until(() => existsSync(draggedList), 3000)) ? JSON.parse(readFileSync(draggedList, 'utf8')) : [];
+  const draggedFiles = () => {
+    try {
+      return JSON.parse(readFileSync(draggedList, 'utf8'));
+    } catch {
+      // Not there yet, or not all written yet.
+      return null;
+    }
+  };
+  await app.until(() => draggedFiles() !== null, 3000);
+  const dragged = draggedFiles() ?? [];
   check('a file can be dragged out of the window', draggable && dragged.length === 1 && path.dirname(dragged[0]) === small, { draggable, dragged });
   await app.press('Escape', 'Escape', 27);
+
+  // A folder's own menu
+  await app.run(`document.querySelector('li.folder').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 400 }))`);
+  const folderMenu = await app.run(`[...document.querySelectorAll('[role=menuitem]')].map((each) => each.textContent.trim()).join('|')`);
+  await app.click(button('Open in File Explorer'));
+  await wait(300);
+  const shownFolder = !(await app.run(`Boolean(document.querySelector('.banner.problem'))`));
+  await app.run(`document.querySelector('li.folder').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 400 }))`);
+  await app.run(`window.checked = false; window.media.onStateChanged((update) => JSON.stringify(update).includes('"scanning":true') && (window.checked = true))`);
+  await app.click(button('Check this folder for changes'));
+  const checkedOne = await app.until(() => app.run('window.checked === true'), 3000);
+  check('a folder has a menu to open it and check it', folderMenu === 'Open in File Explorer|Check this folder for changes|Remove folder' && shownFolder && checkedOne, { folderMenu, shownFolder, checkedOne });
+  await app.until(async () => !(await app.state()).scanning);
 
   // Searching by the name of the folder the files are in
   await app.click(`document.querySelector('input[type=search]')`);

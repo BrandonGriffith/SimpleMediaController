@@ -35,6 +35,16 @@ test('a playlist to keep has plain paths, and a file name Windows allows', () =>
   expect(playlistFileName('***'.replace(/\*/g, '.'))).toBe('Playlist.m3u8');
 });
 
+test('players are told each song’s artist, title and length', () => {
+  const tracks = [
+    { file: 'D:\\Music\\01 x.mp3', title: 'Intro', artist: 'Band', duration: 61.6 },
+    { file: 'D:\\Music\\02 y.mp3', title: 'Two\nlines', artist: null, duration: null },
+    { file: 'D:\\Music\\03 z.mp3', title: ' ', artist: ' ', duration: 0 },
+  ];
+  const info = buildPlaylist(tracks, true).split('\r\n').filter((line) => line.startsWith('#EXTINF'));
+  expect(info).toEqual(['#EXTINF:62,Band - Intro', '#EXTINF:-1,Two lines', '#EXTINF:-1,03 z']);
+});
+
 test('gives its options to VLC only', () => {
   expect(playerArguments('C:\\Program Files\\VideoLAN\\VLC\\VLC.EXE', 'list.m3u8')).toEqual([
     '--no-one-instance', '--no-repeat', '--no-loop', '--no-random', 'list.m3u8',

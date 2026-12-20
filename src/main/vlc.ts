@@ -7,16 +7,32 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
+/** A file to play, with what the player should call it. */
+export interface Track {
+  file: string;
+  title?: string | null;
+  artist?: string | null;
+  /** Seconds. */
+  duration?: number | null;
+}
+
+/** "Artist - Title" as players show it, or the file's name when its tags say nothing. */
+function labelOf({ file, title, artist }: Track): string {
+  const name = title?.trim() || path.basename(file, path.extname(file));
+  return (artist?.trim() ? `${artist.trim()} - ${name}` : name).replace(/[\r\n]+/g, ' ');
+}
+
 /**
  * Addresses are written as file:// links, so any character in a name survives.
  * A playlist the user keeps has plain paths instead, which more players understand.
- * Windows names can't hold line breaks, so a path can't break the file.
+ * Windows names can't hold line breaks, so a path can't break the file. Tags can, so they are flattened.
  */
-export function buildPlaylist(paths: string[], plainPaths = false): string {
-  const lines = paths.flatMap((file) => [
-    `#EXTINF:-1,${path.basename(file, path.extname(file)).replace(/[\r\n]+/g, ' ')}`,
-    plainPaths ? file : pathToFileURL(file).href,
-  ]);
+export function buildPlaylist(tracks: (string | Track)[], plainPaths = false): string {
+  const lines = tracks.flatMap((each) => {
+    const track = typeof each === 'string' ? { file: each } : each;
+    const seconds = track.duration && Number.isFinite(track.duration) ? Math.max(1, Math.round(track.duration)) : -1;
+    return [`#EXTINF:${seconds},${labelOf(track)}`, plainPaths ? track.file : pathToFileURL(track.file).href];
+  });
   return ['#EXTM3U', ...lines, ''].join(plainPaths ? '\r\n' : '\n');
 }
 
@@ -67,7 +83,7 @@ export function playerArguments(player: string, playlist: string): string[] {
   return isVlc(player) ? [...VLC_OPTIONS, playlist] : [playlist];
 }
 
-export async function playPlaylist(player: string, files: string[]): Promise<void> {
+export async function playPlaylist(player: string, files: (string | Track)[]): Promise<void> {
   const folder = path.join(os.tmpdir(), 'SimpleMediaController');
   await mkdir(folder, { recursive: true });
   const playlist = path.join(folder, 'now-playing.m3u8');

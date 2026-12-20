@@ -98,6 +98,10 @@ export interface HistoryLine {
   opened_at: number;
   play: number | null;
 }
+export interface RemovedHistory {
+  before: HistoryLine[];
+  last: number;
+}
 /** Keeps the history from slowing everything down when long lists are played often. Older lines are removed. */
 const HISTORY_ROWS = 20_000;
 const LISTED_PATHS = 200;
@@ -605,6 +609,19 @@ export class Library {
     return { kind: row.kind, availability: availabilityOf(row.online) };
   }
 
+  /** What a player is told about each item, in the order asked. Unknown items say nothing. */
+  tracksOf(itemIds: number[]): { title: string | null; artist: string | null; duration: number | null }[] {
+    checkIds(itemIds);
+    const rows = this.db
+      .prepare('SELECT id, title, artist, duration FROM items WHERE id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(itemIds)) as { id: number; title: string; artist: string | null; duration: number | null }[];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return itemIds.map((id) => {
+      const row = byId.get(id);
+      return { title: row?.title ?? null, artist: row?.artist ?? null, duration: row?.duration ?? null };
+    });
+  }
+
   /** What is needed to show an item's picture. */
   pictureInfo(itemId: number): { id: number; kind: MediaKind; size: number; duration: number | null } | null {
     if (!Number.isSafeInteger(itemId)) return null;
@@ -805,6 +822,40 @@ export class Library {
       const lines = this.db.prepare('SELECT id, item_id, opened_at, play FROM history ORDER BY id').all() as unknown as HistoryLine[];
       this.db.prepare('DELETE FROM history').run();
       return lines;
+    });
+  }
+
+  /**
+   * Removes single lines, each named by its play and its place in that play.
+   * Answers the history as it was, and the last line left, for putBackHistory.
+   */
+  removeFromHistory(places: { play: number; at: number }[]): RemovedHistory {
+    if (!Array.isArray(places)) throw new Error('Please try again.');
+    return transaction(this.db, () => {
+      const before = this.db.prepare('SELECT id, item_id, opened_at, play FROM history ORDER BY id').all() as unknown as HistoryLine[];
+      const plays = new Map<number, HistoryLine[]>();
+      for (const line of before) {
+        const play = line.play ?? line.id;
+        plays.set(play, [...(plays.get(play) ?? []), line]);
+      }
+      const doomed = new Set<number>();
+      for (const place of places) {
+        const line = Number.isSafeInteger(place?.play) && Number.isSafeInteger(place?.at) ? plays.get(place.play)?.[place.at] : undefined;
+        if (line) doomed.add(line.id);
+      }
+      if (doomed.size === 0) throw new Error('Those are no longer in the history.');
+      this.db.prepare('DELETE FROM history WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify([...doomed]));
+      const { last } = this.db.prepare('SELECT coalesce(max(id), 0) AS last FROM history').get() as { last: number };
+      return { before, last };
+    });
+  }
+
+  /** Undoes removeFromHistory, keeping whatever was opened since after it. */
+  putBackHistory({ before, last }: RemovedHistory): void {
+    transaction(this.db, () => {
+      // New lines are numbered on from the last one left.
+      const since = this.db.prepare('SELECT id, item_id, opened_at, play FROM history WHERE id > ? ORDER BY id').all(last) as unknown as HistoryLine[];
+      this.rewriteHistory([before, since]);
     });
   }
 

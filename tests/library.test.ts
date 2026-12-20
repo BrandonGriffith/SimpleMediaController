@@ -740,6 +740,27 @@ test('a deleted playlist comes back as it was, under its old number if it is fre
   expect(library.restorePlaylist({ ...again, itemIds: [...before, 999] })).toBeGreaterThan(putBack);
 });
 
+test('single lines can be removed from the history and put back, with what was opened since kept', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  library.recordOpened([one, two, one]);
+  const plays = () => library.history().map((entry) => entry.itemIds);
+  const before = plays();
+  const list = library.history()[0]!;
+  // The middle song of the list, and a place that isn't there.
+  const middle = library.removeFromHistory([{ play: list.id, at: 1 }, { play: list.id, at: 9 }]);
+  expect(plays()[0]).toEqual([one, one]);
+  expect(() => library.removeFromHistory([{ play: 12345, at: 0 }])).toThrow('no longer in the history');
+  library.putBackHistory(middle);
+  expect(plays()).toEqual(before);
+  // The newest line is removed, so the next one opened takes its number. That one is kept.
+  const last = library.history()[0]!;
+  const newest = library.removeFromHistory([{ play: last.id, at: 2 }]);
+  library.recordOpened(two);
+  library.putBackHistory(newest);
+  expect(plays()).toEqual([[two], ...before]);
+});
+
 test('cleared history comes back before what was opened since, with played lists whole', async () => {
   const { two } = await organized();
   const one = find('one')!.id;

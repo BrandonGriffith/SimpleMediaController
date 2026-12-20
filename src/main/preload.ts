@@ -9,7 +9,8 @@ const api: AppApi = {
   // A file made up by the page has no path, so only what was really dropped can be added.
   addDroppedFolders: (files) =>
     ipcRenderer.invoke('add-folders', Array.from(files, (file) => webUtils.getPathForFile(file)).filter(Boolean)),
-  rescan: () => ipcRenderer.invoke('rescan'),
+  openFolder: (folderId) => ipcRenderer.invoke('open-folder', folderId),
+  rescan: (folderId) => ipcRenderer.invoke('rescan', folderId),
   openItem: (itemId) => ipcRenderer.invoke('open-item', itemId),
   openWith: (itemId) => ipcRenderer.invoke('open-with', itemId),
   showInFolder: (itemId) => ipcRenderer.invoke('show-in-folder', itemId),
@@ -25,6 +26,7 @@ const api: AppApi = {
   restoreToPlaylist: (playlistId, places) => ipcRenderer.invoke('restore-to-playlist', playlistId, places),
   reorderPlaylist: (playlistId, entryIds) => ipcRenderer.invoke('reorder-playlist', playlistId, entryIds),
   showOlderHistory: () => ipcRenderer.invoke('show-older-history'),
+  removeFromHistory: (places) => ipcRenderer.invoke('remove-from-history', places),
   clearHistory: () => ipcRenderer.invoke('clear-history'),
   undo: (token) => ipcRenderer.invoke('undo', token),
   forgetItems: (itemIds) => ipcRenderer.invoke('forget-items', itemIds),
