@@ -1,0 +1,33 @@
+{
+  "name": "simple-media-controller",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop library for videos and music that remembers favorites and playlists by file, not folder",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "dependencies": {
+    "@tanstack/react-virtual": "3.14.32",
+    "chokidar": "6.0.0",
+    "music-metadata": "13.0.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.6.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  },
+  "main": "out/main/main.mjs",
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "test": "node scripts/test.mjs",
+    "typecheck": "tsc --noEmit"
+  }
+}

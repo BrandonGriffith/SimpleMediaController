@@ -1,0 +1,47 @@
+# Installed packages and build output
+node_modules/
+out/
+dist/
+release/
+coverage/
+
+# The library, its backups and anything else the app saves
+SimpleMediaController Data/
+SimpleMediaController backups/
+*.db
+*.db-*
+*.db.*
+*.sqlite*
+
+# Songs, videos and playlists: tests make their own
+*.mp3
+*.flac
+*.m4a
+*.wav
+*.ogg
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.m3u
+*.m3u8
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Logs, and settings that belong to one PC
+*.log
+.claude/settings.local.json
+.claude/launch.json
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
