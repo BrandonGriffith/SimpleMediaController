@@ -85,7 +85,27 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     // In history the same song may be listed many times, but nobody wants to hear it that often.
     return view === 'history' ? [...new Set(ids)] : ids;
   }, [chosen, shown, view]);
-  const play = (shuffle: boolean) => run(window.media.playList(toPlay, shuffle));
+  // Finding the files of a long list takes a moment, so the buttons say so.
+  const [starting, setStarting] = useState(false);
+  async function play(shuffle: boolean) {
+    setStarting(true);
+    await run(window.media.playList(toPlay, shuffle));
+    setStarting(false);
+  }
+
+  async function clearHistory() {
+    let token = 0;
+    const cleared = await run(
+      window.media.clearHistory().then((result) => {
+        if (result.ok) token = result.undo;
+        return result;
+      }),
+    );
+    if (!cleared) return;
+    say('Cleared the history', async () => {
+      if (await run(window.media.undo(token))) say('Put the history back');
+    });
+  }
 
   function toggleList(row: Row) {
     const next = new Set(openLists);
@@ -259,13 +279,13 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
         </div>
 
         <div className="toolbar">
-          <button className="primary" disabled={toPlay.length === 0} onClick={() => play(false)}>
+          <button className="primary" disabled={toPlay.length === 0 || starting} onClick={() => play(false)}>
             <Icon name="play" filled />
-            Play {playWord}
+            {starting ? 'Starting…' : `Play ${playWord}`}
           </button>
           <button
             className="shuffle"
-            disabled={toPlay.length === 0}
+            disabled={toPlay.length === 0 || starting}
             aria-label={`Shuffle ${playWord}`}
             title={`Shuffle ${playWord}`}
             onClick={() => play(true)}
@@ -274,17 +294,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
             <span>Shuffle</span>
           </button>
           {view === 'history' && (
-            <button
-              disabled={rows.length === 0}
-              onClick={() =>
-                showDialog(
-                  <Confirm title="Clear history?" confirm="Clear history" onConfirm={() => run(window.media.clearHistory())}>
-                    <p>The list of what you opened will be emptied. This can’t be undone.</p>
-                    <p>Your library, favorites and playlists stay as they are.</p>
-                  </Confirm>,
-                )
-              }
-            >
+            <button disabled={rows.length === 0} onClick={() => void clearHistory()}>
               Clear history
             </button>
           )}

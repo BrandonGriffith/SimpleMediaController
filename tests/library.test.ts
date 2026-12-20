@@ -644,6 +644,46 @@ test('the history is newest first and can be limited', async () => {
   expect(library.history()[0]!.openedAt).toBeGreaterThan(0);
 });
 
+test('copies of many items are found at once, in the order asked', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  await rm(at('E', 'Music', 'two.wav'));
+  expect(await library.findCopies([one, 999, two, one])).toEqual([at('E', 'Music', 'one.wav'), null, null, at('E', 'Music', 'one.wav')]);
+  expect(await library.findCopies([one], () => false)).toEqual([null]);
+});
+
+test('a deleted playlist comes back as it was, under its old number if it is free', async () => {
+  const { playlist } = await organized();
+  const before = entriesOf(playlist).map((entry) => entry.itemId);
+  const saved = library.deletePlaylist(playlist);
+  expect(library.playlists().map((each) => each.name)).toEqual(['Earlier']);
+  expect(library.restorePlaylist(saved)).toBe(playlist);
+  expect(itemsIn(playlist)).toEqual(before);
+
+  const again = library.deletePlaylist(playlist);
+  const taken = library.createPlaylist('Taken', []);
+  expect(taken).toBe(playlist);
+  const putBack = library.restorePlaylist(again);
+  expect(putBack).not.toBe(playlist);
+  expect(itemsIn(putBack)).toEqual(before);
+  // Forgotten meanwhile, so it is left out.
+  expect(library.restorePlaylist({ ...again, itemIds: [...before, 999] })).toBeGreaterThan(putBack);
+});
+
+test('cleared history comes back before what was opened since, with played lists whole', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  const three = find('three')!.id;
+  library.recordOpened([one, three]);
+  const before = library.history().map((entry) => entry.itemIds);
+  const cleared = library.clearHistory();
+  expect(library.history()).toEqual([]);
+  library.recordOpened(three);
+  library.restoreHistory(cleared);
+  expect(library.history().map((entry) => entry.itemIds)).toEqual([[three], ...before]);
+  expect(before).toEqual([[one, three], [two]]);
+});
+
 test('history lines that could never be shown are removed', async () => {
   const { two } = await organized();
   const one = find('one')!.id;

@@ -1,6 +1,6 @@
 import type { Playlist } from '../shared/types.ts';
 import type { AppContextValue } from './app-context.ts';
-import { Confirm, NameDialog } from './Dialog.tsx';
+import { NameDialog } from './Dialog.tsx';
 import type { MenuEntry } from './Menu.tsx';
 import { count } from './view.ts';
 
@@ -26,7 +26,23 @@ export function askForNewPlaylist({ showDialog, run, go, say }: AppContextValue,
   );
 }
 
-export function playlistMenu({ showDialog, run }: AppContextValue, playlist: Playlist): MenuEntry[] {
+/** No question first: the message that follows has an Undo button. */
+async function deletePlaylist({ run, say }: AppContextValue, playlist: Playlist) {
+  let token = 0;
+  const deleted = await run(
+    window.media.deletePlaylist(playlist.id).then((result) => {
+      if (result.ok) token = result.undo;
+      return result;
+    }),
+  );
+  if (!deleted) return;
+  say(`Deleted ${playlist.name}`, async () => {
+    if (await run(window.media.undo(token))) say(`Put back ${playlist.name}`);
+  });
+}
+
+export function playlistMenu(app: AppContextValue, playlist: Playlist): MenuEntry[] {
+  const { showDialog, run } = app;
   return [
     {
       label: 'Rename…',
@@ -41,18 +57,9 @@ export function playlistMenu({ showDialog, run }: AppContextValue, playlist: Pla
         ),
     },
     {
-      label: 'Delete playlist…',
+      label: 'Delete playlist',
       danger: true,
-      action: () =>
-        showDialog(
-          <Confirm
-            title={`Delete “${playlist.name}”?`}
-            confirm="Delete playlist"
-            onConfirm={() => run(window.media.deletePlaylist(playlist.id))}
-          >
-            <p>The playlist will be deleted, and this can’t be undone. The music and videos in it stay in your library.</p>
-          </Confirm>,
-        ),
+      action: () => void deletePlaylist(app, playlist),
     },
   ];
 }

@@ -64,6 +64,24 @@ const SETTLE_MS = 1500;
 const LONGEST_RETRY_MS = 15_000;
 /** A list that was played counts as one. */
 const HISTORY_SHOWN = 500;
+/** Files looked for at the same time when a list is played. One at a time, a long list took seconds. */
+const LOOKING_AT_ONCE = 16;
+
+/** A playlist as it was when it was deleted. */
+export interface DeletedPlaylist {
+  id: number;
+  name: string;
+  createdAt: number;
+  itemIds: number[];
+}
+
+/** One row of the history table. */
+export interface HistoryLine {
+  id: number;
+  item_id: number;
+  opened_at: number;
+  play: number | null;
+}
 /** Keeps the history from slowing everything down when long lists are played often. Older lines are removed. */
 const HISTORY_ROWS = 20_000;
 const LISTED_PATHS = 200;
@@ -556,18 +574,41 @@ export class Library {
 
   /** A copy of the item that can be opened right now, or null. */
   async findCopy(itemId: number): Promise<string | null> {
-    checkIds([itemId]);
+    return (await this.findCopies([itemId]))[0]!;
+  }
+
+  /**
+   * For each item, a copy that can be opened right now, or null. The library is read once, before anything
+   * is awaited, and several files are looked at at once. It stops looking once keepLooking says to.
+   */
+  async findCopies(itemIds: number[], keepLooking: () => boolean = () => true): Promise<(string | null)[]> {
+    checkIds(itemIds);
     const rows = this.db
       .prepare(
-        `SELECT f.path AS folder, l.relative_path AS relative FROM locations l JOIN folders f ON f.id = l.folder_id
-         WHERE l.item_id = ? AND l.present = 1 AND f.active = 1 AND f.online = 1 ORDER BY l.id`,
+        `SELECT l.item_id AS item, f.path AS folder, l.relative_path AS relative FROM locations l JOIN folders f ON f.id = l.folder_id
+         WHERE l.item_id IN (SELECT value FROM json_each(?)) AND l.present = 1 AND f.active = 1 AND f.online = 1 ORDER BY l.id`,
       )
-      .all(itemId) as { folder: string; relative: string }[];
+      .all(JSON.stringify([...new Set(itemIds)])) as { item: number; folder: string; relative: string }[];
+    const places = new Map<number, string[]>();
     for (const row of rows) {
-      const file = path.join(row.folder, row.relative);
-      if (await isThere(file)) return file;
+      const list = places.get(row.item) ?? [];
+      if (list.length === 0) places.set(row.item, list);
+      list.push(path.join(row.folder, row.relative));
     }
-    return null;
+    const found = new Map<number, string>();
+    const waiting = [...places];
+    const look = async () => {
+      for (let next = waiting.shift(); next && keepLooking(); next = waiting.shift()) {
+        const [item, files] = next;
+        for (const file of files) {
+          if (!(await isThere(file))) continue;
+          found.set(item, file);
+          break;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: LOOKING_AT_ONCE }, look));
+    return itemIds.map((id) => found.get(id) ?? null);
   }
 
   /** Takes one item, or a list in the order it is played. All or none. */
@@ -576,16 +617,15 @@ export class Library {
     const now = Date.now();
     transaction(this.db, () => {
       const add = this.db.prepare('INSERT INTO history (item_id, opened_at, play) VALUES (?, ?, ?) RETURNING id');
+      const known = this.db.prepare('SELECT 1 FROM items WHERE id = ?');
       let play: number | null = null;
       for (const id of ids) {
-        this.look(id);
+        if (!known.get(id)) throw new Error('That item is no longer in the library.');
         const added = add.get(id, now, play) as { id: number };
         play ??= added.id;
       }
       // Older lines could never be shown, and would keep forgotten files from being cleaned up.
-      this.db
-        .prepare('DELETE FROM history WHERE id <= (SELECT id FROM history ORDER BY id DESC LIMIT 1 OFFSET ?)')
-        .run(HISTORY_ROWS);
+      this.trimHistory();
     });
   }
 
@@ -606,8 +646,43 @@ export class Library {
     return entries;
   }
 
-  clearHistory(): void {
-    this.db.prepare('DELETE FROM history').run();
+  /** Answers the lines that were removed, for restoreHistory. */
+  clearHistory(): HistoryLine[] {
+    return transaction(this.db, () => {
+      const lines = this.db.prepare('SELECT id, item_id, opened_at, play FROM history ORDER BY id').all() as unknown as HistoryLine[];
+      this.db.prepare('DELETE FROM history').run();
+      return lines;
+    });
+  }
+
+  /**
+   * Puts cleared lines back before anything opened since. The order is in the line numbers, so all of them are
+   * numbered again, and each played list keeps pointing at its first line.
+   */
+  restoreHistory(cleared: HistoryLine[]): void {
+    transaction(this.db, () => {
+      const since = this.db.prepare('SELECT id, item_id, opened_at, play FROM history ORDER BY id').all() as unknown as HistoryLine[];
+      this.db.prepare('DELETE FROM history').run();
+      const add = this.db.prepare('INSERT INTO history (item_id, opened_at, play) VALUES (?, ?, ?) RETURNING id');
+      for (const lines of [cleared, since]) {
+        const renumbered = new Map<number, number>();
+        for (const line of lines) {
+          if (!this.exists(line.item_id)) continue;
+          const first = line.play === null ? undefined : renumbered.get(line.play);
+          const { id } = add.get(line.item_id, line.opened_at, first ?? null) as { id: number };
+          renumbered.set(line.id, id);
+          // The list's first line is gone, so this one starts it now.
+          if (line.play !== null && first === undefined) renumbered.set(line.play, id);
+        }
+      }
+      this.trimHistory();
+    });
+  }
+
+  private trimHistory(): void {
+    this.db
+      .prepare('DELETE FROM history WHERE id <= (SELECT id FROM history ORDER BY id DESC LIMIT 1 OFFSET ?)')
+      .run(HISTORY_ROWS);
   }
 
   playlists(): Playlist[] {
@@ -645,11 +720,37 @@ export class Library {
     });
   }
 
-  /** Deletes only the list. The items in it stay. */
-  deletePlaylist(playlistId: number): void {
+  /** Deletes only the list. The items in it stay. Answers what restorePlaylist needs to put it back. */
+  deletePlaylist(playlistId: number): DeletedPlaylist {
+    let saved: DeletedPlaylist | null = null;
     this.changePlaylist(playlistId, () => {
+      const { name, created_at: createdAt } = this.db
+        .prepare('SELECT name, created_at FROM playlists WHERE id = ?')
+        .get(playlistId) as { name: string; created_at: number };
+      const rows = this.db
+        .prepare('SELECT item_id FROM playlist_items WHERE playlist_id = ? ORDER BY position')
+        .all(playlistId) as { item_id: number }[];
+      saved = { id: playlistId, name, createdAt, itemIds: rows.map((row) => row.item_id) };
       this.db.prepare('DELETE FROM playlists WHERE id = ?').run(playlistId);
     });
+    return saved!;
+  }
+
+  /** Puts back a deleted playlist, under its old number unless another list has it now. Answers its number. */
+  restorePlaylist(saved: DeletedPlaylist): number {
+    return transaction(this.db, () => {
+      const taken = this.db.prepare('SELECT 1 FROM playlists WHERE id = ?').get(saved.id);
+      const { id } = this.db
+        .prepare('INSERT INTO playlists (id, name, created_at) VALUES (?, ?, ?) RETURNING id')
+        .get(taken ? null : saved.id, saved.name, saved.createdAt) as { id: number };
+      // An item forgotten since then can't come back.
+      this.append(id, saved.itemIds.filter((itemId) => this.exists(itemId)));
+      return id;
+    });
+  }
+
+  private exists(itemId: number): boolean {
+    return this.db.prepare('SELECT 1 FROM items WHERE id = ?').get(itemId) !== undefined;
   }
 
   addToPlaylist(playlistId: number, itemIds: number[]): void {

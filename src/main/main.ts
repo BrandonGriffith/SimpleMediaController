@@ -4,10 +4,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
-import type { ActionResult, CreateResult, FileList, LibraryState, PlaylistPlace, ProfileInfo, Theme } from '../shared/types.ts';
+import type { ActionResult, CreateResult, FileList, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
+import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
 import { backUp, backupFile, backupsIn, openDatabase, restoreBackup } from './database.ts';
-import { Library } from './library.ts';
+import { Library, type DeletedPlaylist, type HistoryLine } from './library.ts';
 import { openWith } from './open-with.ts';
 import { Profiles } from './profiles.ts';
 import { Thumbnails } from './thumbnails.ts';
@@ -85,10 +86,15 @@ function currentState(): LibraryState {
   };
 }
 
+/** What the page was last sent. After that, it is only sent what changed. */
+let sent: SentState | null = null;
+
 function announce() {
   // A crashed page can't listen. It asks for everything once it is back.
-  if (closing || mainWindow?.webContents.isCrashed()) return;
-  mainWindow?.webContents.send('state-changed', currentState());
+  if (closing || !mainWindow || mainWindow.webContents.isCrashed()) return;
+  const { update, sent: now } = makeUpdate(sent, currentState());
+  sent = now;
+  mainWindow.webContents.send('state-changed', update);
 }
 
 /** A scan reports often. Sending the whole library each time would slow the window down. */
@@ -169,7 +175,11 @@ function handle<Args extends unknown[], Result>(channel: string, action: (...arg
 
 const failed = (message: string): ActionResult => ({ ok: false, message });
 
-handle('get-state', currentState);
+handle('get-state', (): FullState => {
+  const state = currentState();
+  sent = remember(state, (sent?.version ?? 0) + 1);
+  return { version: sent.version, state };
+});
 
 handle('add-folder', async (): Promise<ActionResult> => {
   // Automated checks can't use the Windows folder picker, so they name a folder instead.
@@ -198,13 +208,25 @@ handle('rescan', () => {
 
 const isId = (value: unknown): value is number => Number.isSafeInteger(value);
 
+/**
+ * The profile can be switched while files are being looked for, which closes its library.
+ * Then what was asked for is dropped quietly, and nothing is written to the other profile.
+ */
+const stillOpen = (profile: OpenProfile) => open === profile;
+
 // The page only sends item numbers, so it can't open anything outside the library.
-async function withCopy(itemId: number, work: (file: string, library: Library) => unknown): Promise<ActionResult> {
-  const { library } = current();
-  const file = isId(itemId) ? await library.findCopy(itemId) : null;
+async function withCopy(itemId: number, work: (file: string, record: () => void) => unknown): Promise<ActionResult> {
+  const profile = current();
+  const file = isId(itemId) ? await profile.library.findCopy(itemId) : null;
+  if (!stillOpen(profile)) return { ok: true };
   if (!file) return failed('That file can’t be reached right now.');
+  const record = () => {
+    if (!stillOpen(profile)) return;
+    profile.library.recordOpened(itemId);
+    announce();
+  };
   try {
-    await work(file, library);
+    await work(file, record);
     return { ok: true };
   } catch (error) {
     return failed((error as Error).message);
@@ -212,29 +234,28 @@ async function withCopy(itemId: number, work: (file: string, library: Library) =
 }
 
 handle('open-item', (itemId: number) =>
-  withCopy(itemId, async (file, library) => {
+  withCopy(itemId, async (file, record) => {
     const problem = await shell.openPath(file);
     if (problem) throw new Error(`Windows could not open it: ${problem}`);
-    library.recordOpened(itemId);
-    announce();
+    record();
   }),
 );
 handle('open-with', (itemId: number) =>
-  withCopy(itemId, async (file, library) => {
+  withCopy(itemId, async (file, record) => {
     await openWith(file);
-    library.recordOpened(itemId);
-    announce();
+    record();
   }),
 );
+
 handle('show-in-folder', (itemId: number) => withCopy(itemId, (file) => shell.showItemInFolder(file)));
 
 handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionResult> => {
-  const { library } = current();
-  const found: { itemId: number; file: string }[] = [];
-  for (const itemId of itemIds.filter(isId)) {
-    const file = await library.findCopy(itemId);
-    if (file) found.push({ itemId, file });
-  }
+  const profile = current();
+  const { library } = profile;
+  const ids = Array.isArray(itemIds) ? itemIds.filter(isId) : [];
+  const files = await library.findCopies(ids, () => stillOpen(profile));
+  const found = ids.flatMap((itemId, at) => (files[at] ? [{ itemId, file: files[at] }] : []));
+  if (!stillOpen(profile)) return { ok: true };
   const queue = shuffle ? shuffled(found) : found;
   if (queue.length === 0) return failed('None of those files can be reached right now.');
   // Automated checks name a harmless program, so no player opens.
@@ -250,7 +271,9 @@ handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionR
   } catch (error) {
     return failed(`The player could not be started: ${(error as NodeJS.ErrnoException).code ?? 'unknown problem'}.`);
   }
-  return change(() => current().library.recordOpened(queue.map(({ itemId }) => itemId)));
+  // The player was started, but the profile was switched meanwhile, so there is nowhere to write it down.
+  if (!stillOpen(profile)) return { ok: true };
+  return change(() => library.recordOpened(queue.map(({ itemId }) => itemId)));
 });
 
 handle('set-favorite', (itemIds: number[], favorite: boolean) => change(() => current().library.setFavorite(itemIds, favorite)));
@@ -261,7 +284,12 @@ handle('create-playlist', (name: string, itemIds: number[]): CreateResult => {
   return result.ok ? { ok: true, id } : result;
 });
 handle('rename-playlist', (id: number, name: string) => change(() => current().library.renamePlaylist(id, name)));
-handle('delete-playlist', (id: number) => change(() => current().library.deletePlaylist(id)));
+handle('delete-playlist', (id: number) => {
+  const { library } = current();
+  let saved: DeletedPlaylist | null = null;
+  const result = change(() => (saved = library.deletePlaylist(id)));
+  return result.ok ? offerUndo(() => library.restorePlaylist(saved!)) : result;
+});
 handle('add-to-playlist', (id: number, itemIds: number[]) => change(() => current().library.addToPlaylist(id, itemIds)));
 handle('remove-from-playlist', (id: number, entryIds: number[]) => change(() => current().library.removeFromPlaylist(id, entryIds)));
 handle('restore-to-playlist', (id: number, places: PlaylistPlace[]) =>
@@ -269,7 +297,27 @@ handle('restore-to-playlist', (id: number, places: PlaylistPlace[]) =>
 );
 handle('reorder-playlist', (id: number, entryIds: number[]) => change(() => current().library.reorderPlaylist(id, entryIds)));
 
-handle('clear-history', () => change(() => current().library.clearHistory()));
+handle('clear-history', () => {
+  const { library } = current();
+  let cleared: HistoryLine[] = [];
+  const result = change(() => (cleared = library.clearHistory()));
+  return result.ok ? offerUndo(() => library.restoreHistory(cleared)) : result;
+});
+
+/** Only the latest can be undone, as only its message is on screen. It belongs to the profile it was done in. */
+let undoable: { token: number; profile: OpenProfile; undo: () => void } | null = null;
+function offerUndo(undo: () => void): UndoResult {
+  undoable = { token: (undoable?.token ?? 0) + 1, profile: current(), undo };
+  return { ok: true, undo: undoable.token };
+}
+handle('undo', (token: number) =>
+  change(() => {
+    if (!undoable || undoable.token !== token || !stillOpen(undoable.profile)) throw new Error('That can no longer be undone.');
+    const { undo } = undoable;
+    undoable = null;
+    undo();
+  }),
+);
 handle('forget-items', (itemIds: number[]) =>
   change(() => {
     const { library, thumbnails } = current();
@@ -415,12 +463,15 @@ handle('restore-backup', (date: string) =>
     const backup = backupFile(profiles.backupsOf(info.id), date);
     // Not backed up first: that would replace today's backup, which may be the one asked for.
     await closeProfile(false);
+    let dropped: number[] = [];
     try {
-      restoreBackup(path.join(profiles.folderOf(info.id), 'library.db'), backup);
+      dropped = restoreBackup(path.join(profiles.folderOf(info.id), 'library.db'), backup);
     } finally {
       // The restored library, or the one from before if it could not be restored.
       await openOrExplain(info, false);
     }
+    // Pictures of items the backup doesn't have.
+    if (open?.info.id === info.id) await open.thumbnails.forget(dropped);
   }),
 );
 
