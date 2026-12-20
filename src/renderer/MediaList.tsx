@@ -36,6 +36,8 @@ interface MediaListProps {
   /** Only given when the order can be changed now. */
   onMove?: (moving: ReadonlySet<number>, gap: number) => void;
   onStep?: (step: -1 | 1) => void;
+  /** Drags the row's files out of the window. Not while dragging changes the order instead. */
+  onDragOut?: (row: Row) => void;
 }
 
 interface Drop {
@@ -222,7 +224,7 @@ export function MediaList(props: MediaListProps) {
     event.preventDefault();
   }
 
-  const lineProps = { rows, whenOf, selection, cursor, tile };
+  const lineProps = { rows, whenOf, selection, cursor, tile, draggable: !onMove && props.onDragOut !== undefined };
   return (
     <div
       ref={scroller}
@@ -261,6 +263,15 @@ export function MediaList(props: MediaListProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={stopDragging}
+      onDragStart={(event) => {
+        // Windows does the dragging, with the files themselves.
+        event.preventDefault();
+        const index = indexOf(event.target);
+        const row = rows[index];
+        if (!row || !props.onDragOut || onMove) return;
+        if (!selection.keys.has(row.key)) onSelection(select(selection, rows, index));
+        props.onDragOut(row);
+      }}
       onKeyDown={onKeyDown}
     >
       <div className="media-lines" role="presentation" style={{ height: virtualizer.getTotalSize() }}>
@@ -310,9 +321,10 @@ interface LineRowsProps {
   selection: Selection;
   cursor: number;
   tile: boolean;
+  draggable: boolean;
 }
 
-function LineRows({ rows, start, count, whenOf, selection, cursor, tile }: LineRowsProps) {
+function LineRows({ rows, start, count, whenOf, selection, cursor, tile, draggable }: LineRowsProps) {
   return rows.slice(start, start + count).map((row, offset) => (
     <MediaRow
       key={row.key}
@@ -322,6 +334,7 @@ function LineRows({ rows, start, count, whenOf, selection, cursor, tile }: LineR
       current={cursor === start + offset}
       when={whenOf(row)}
       tile={tile}
+      draggable={draggable}
     />
   ));
 }

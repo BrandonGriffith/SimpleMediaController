@@ -26,6 +26,15 @@ test.skipIf(!ffmpeg)('reads the tags and length of a song', async () => {
   expect(details.duration).toBeCloseTo(1, 0);
 });
 
+test.skipIf(!ffmpeg)('reads the track and disc numbers and the album artist', async () => {
+  const file = path.join(folder, 'track.mp3');
+  make(file, '-i', 'anullsrc', '-t', '1', '-metadata', 'track=3/12', '-metadata', 'disc=2', '-metadata', 'album_artist=Various Artists');
+  expect(await readDetails(file)).toMatchObject({ track: 3, disc: 2, albumArtist: 'Various Artists' });
+  const untagged = path.join(folder, 'untagged.mp3');
+  make(untagged, '-i', 'anullsrc', '-t', '1');
+  expect(await readDetails(untagged)).toMatchObject({ track: null, disc: null, albumArtist: null });
+});
+
 test.skipIf(!ffmpeg || !ffprobe)('finds the length of a video that only ffprobe understands', async () => {
   const file = path.join(folder, '-Hero’s #1 100% %d 日本語.avi');
   make(file, '-i', 'color=red:size=64x48:rate=10', '-t', '2', '-c:v', 'mpeg4');
@@ -33,7 +42,7 @@ test.skipIf(!ffmpeg || !ffprobe)('finds the length of a video that only ffprobe 
 });
 
 test('gives empty details for a missing or damaged file', async () => {
-  const nothing = { title: null, artist: null, album: null, duration: null };
+  const nothing = { title: null, artist: null, album: null, albumArtist: null, track: null, disc: null, duration: null };
   const file = path.join(folder, 'broken.mp4');
   await writeFile(file, 'not a video');
   expect(await readDetails(file)).toEqual(nothing);

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
 import type { ActionResult, CreateResult, SaveResult, FileList, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
 import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
@@ -80,13 +80,15 @@ function itemsOf(profile: OpenProfile | null, changed?: number[]): LibraryItem[]
 /** Given item numbers, only those items are read again. Without, everything is. */
 function currentState(changed?: number[]): LibraryState {
   const library = open?.library;
+  const history = library?.historyPage();
   return {
     profile: open?.info ?? null,
     profiles: profileList,
     folders: library?.folders() ?? [],
     items: itemsOf(open, changed),
     playlists: library?.playlists() ?? [],
-    history: library?.history() ?? [],
+    history: history?.entries ?? [],
+    olderHistory: history?.older ?? false,
     unsupported: library?.unsupported() ?? NONE,
     unreadable: library?.unreadable() ?? NONE,
     settings: {
@@ -370,6 +372,25 @@ handle('save-playlist-file', async (playlistId: number): Promise<SaveResult> => 
   }
   return { ok: true, saved: found.length, left: files.length - found.length };
 });
+handle('drag-files', async (itemIds: number[]): Promise<ActionResult> => {
+  const profile = current();
+  const ids = Array.isArray(itemIds) ? itemIds.filter(isId) : [];
+  const copies = await profile.library.findCopies(ids, () => stillOpen(profile));
+  const files = copies.filter((each): each is string => each !== null);
+  if (!stillOpen(profile) || files.length === 0 || !mainWindow) return { ok: true };
+  // Automated checks can't hold a mouse button down, so they are told which files would have gone.
+  const log = testData ? process.env.SMC_TEST_DRAG_TO : undefined;
+  if (log) {
+    await writeFile(log, JSON.stringify(files), 'utf8');
+    return { ok: true };
+  }
+  // The picture under the pointer: the file's own icon, as in File Explorer.
+  const icon = await app.getFileIcon(files[0]!).catch(() => null);
+  const plain = nativeImage.createFromBitmap(Buffer.alloc(16 * 16 * 4, 0x99), { width: 16, height: 16 });
+  // Windows keeps it until the files are dropped or the drag is given up.
+  mainWindow.webContents.startDrag({ file: files[0]!, files, icon: icon && !icon.isEmpty() ? icon : plain });
+  return { ok: true };
+});
 handle('rename-playlist', (id: number, name: string) => change(() => current().library.renamePlaylist(id, name), NONE_CHANGED));
 handle('delete-playlist', (id: number) => {
   const { library } = current();
@@ -390,6 +411,8 @@ handle('restore-to-playlist', (id: number, places: PlaylistPlace[]) =>
 );
 handle('reorder-playlist', (id: number, entryIds: number[]) => change(() => current().library.reorderPlaylist(id, entryIds), NONE_CHANGED));
 
+// Older plays bring their items, so everything is read again.
+handle('show-older-history', () => change(() => current().library.showOlderHistory()));
 handle('clear-history', () => {
   const { library } = current();
   let cleared: HistoryLine[] = [];

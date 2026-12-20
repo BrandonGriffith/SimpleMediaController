@@ -40,6 +40,8 @@ export interface MediaRowProps {
   /** When it was opened or added, in views where that matters. */
   when: string;
   tile: boolean;
+  /** Its files can be dragged out of the window. */
+  draggable: boolean;
 }
 
 /** Clicks and keys are handled by MediaList, which finds the row by data-index. */
@@ -48,12 +50,13 @@ export const MediaRow = memo(function MediaRow(props: MediaRowProps) {
 });
 
 /** One line for a whole list that was played. */
-function ListRow({ row: { item }, list, index, selected, current, when, tile }: MediaRowProps & { list: NonNullable<Row['list']> }) {
+function ListRow({ row: { item }, list, index, selected, current, when, tile, draggable }: MediaRowProps & { list: NonNullable<Row['list']> }) {
   const title = `Played ${count(list.rows.length)}`;
   const names = list.rows.slice(0, 5).map((row) => row.item.title).join(', ');
   const className = `${tile ? 'tile' : 'row'}${selected ? ' selected' : ''}${current ? ' current' : ''}`;
   const shared = {
     id: `row-${index}`, className, 'aria-selected': selected, 'aria-expanded': list.open, 'aria-label': `${title}: ${names}`, 'data-index': index,
+    draggable: draggable || undefined,
   };
   const button = (action: 'list' | 'more', icon: 'right' | 'open' | 'more', label: string) => (
     <button className={`plain ${action}`} tabIndex={-1} data-action={action} aria-label={label} title={label}>
@@ -90,7 +93,8 @@ function ListRow({ row: { item }, list, index, selected, current, when, tile }: 
   );
 }
 
-function FileRow({ row: { item, inside }, index, selected, current, when, tile }: MediaRowProps) {
+function FileRow({ row: { item, inside }, index, selected, current, when, tile, draggable }: MediaRowProps) {
+  const canDrag = (draggable && item.availability === 'available') || undefined;
   const status = item.availability === 'available' ? '' : UNAVAILABLE[item.availability];
   const kind = item.kind === 'music' ? 'Music' : 'Video';
   const duration = formatDuration(item.duration);
@@ -124,7 +128,7 @@ function FileRow({ row: { item, inside }, index, selected, current, when, tile }
 
   if (tile) {
     return (
-      <div id={`row-${index}`} className={className} role="gridcell" aria-selected={selected} aria-label={name} data-index={index}>
+      <div id={`row-${index}`} className={className} role="gridcell" aria-selected={selected} aria-label={name} data-index={index} draggable={canDrag}>
         <div className="tile-picture">
           <Picture item={item} />
           {duration && <span className="length">{duration}</span>}
@@ -137,7 +141,7 @@ function FileRow({ row: { item, inside }, index, selected, current, when, tile }
     );
   }
   return (
-    <div id={`row-${index}`} className={className} role="row" aria-selected={selected} aria-label={name} data-index={index}>
+    <div id={`row-${index}`} className={className} role="row" aria-selected={selected} aria-label={name} data-index={index} draggable={canDrag}>
       <div role="gridcell"><Picture item={item} /></div>
       <div role="gridcell" className="names">
         <span className="title" title={`${item.title}\n${item.fileName}`}>{item.title}</span>

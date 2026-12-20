@@ -10,6 +10,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const base = mkdtempSync(path.join(os.tmpdir(), 'smc-check-'));
 const data = path.join(base, 'data');
 const savedList = path.join(base, 'saved.m3u8');
+const draggedList = path.join(base, 'dragged.json');
 /** The first profile's library. */
 const libraryFile = path.join(data, 'profiles', '1', 'library.db');
 const small = path.join(base, 'small');
@@ -55,6 +56,8 @@ async function launch(folder) {
       SMC_TEST_FOLDER: folder,
       // Where "Save as playlist file" writes, as there is no save window to answer.
       SMC_TEST_SAVE_TO: savedList,
+      // Which files would have been dragged out, as no mouse button can be held down.
+      SMC_TEST_DRAG_TO: draggedList,
       // Looks for drives, and whether today's backup is due, every two seconds.
       SMC_TEST_CHECK_MS: '2000',
       // Ends at once, so no player opens.
@@ -262,6 +265,10 @@ async function checkSmallLibrary() {
   const label = await app.run(`${sidebar('Favorites')}.textContent`);
   const rows = await app.run(rowsShown);
   check('the sidebar number matches what is shown', rows === 1 && /\D1$/.test(label.trim()), { label, rows });
+  await app.run('location.reload()');
+  await wait(500);
+  const reopened = await app.until(() => app.run(`${sidebar('Favorites')}?.getAttribute('aria-current') === 'page'`).catch(() => false), 10_000);
+  check('the window opens again on the view it was left on', reopened);
   await app.until(async () => !(await app.state()).scanning);
 
   // Forgetting a file that is gone asks nothing, and can be undone.
@@ -288,6 +295,14 @@ async function checkSmallLibrary() {
     return history.length === listsBefore + 1 && history[0].itemIds.length === 3;
   }, 5000);
   check('Enter with several rows chosen plays them as one list', playedChosen, (await app.state()).history[0]);
+  await app.press('Escape', 'Escape', 27);
+
+  // Dragging a row hands its file to Windows.
+  await app.click(`document.querySelector('#row-1')`);
+  const draggable = await app.run(`document.querySelector('#row-1').draggable`);
+  await app.run(`document.querySelector('#row-1').dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true }))`);
+  const dragged = (await app.until(() => existsSync(draggedList), 3000)) ? JSON.parse(readFileSync(draggedList, 'utf8')) : [];
+  check('a file can be dragged out of the window', draggable && dragged.length === 1 && path.dirname(dragged[0]) === small, { draggable, dragged });
   await app.press('Escape', 'Escape', 27);
 
   // Searching by the name of the folder the files are in

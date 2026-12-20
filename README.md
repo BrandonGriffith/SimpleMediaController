@@ -20,12 +20,12 @@ It doesn't play anything itself. A file opens in the program Windows normally us
 
 ## What it does
 
-- **One library from many folders.** Add folders with the **+** button or by dragging them from File Explorer onto the window. Views: All, Music, Videos, Favorites, Recently added (the last 30 days) and History.
+- **One library from many folders.** Add folders with the **+** button or by dragging them from File Explorer onto the window. Views: All, Music, Videos, Favorites, Recently added (the last 30 days) and History. Each profile opens again on the view it was left on.
 - **Keeps up by itself.** New, changed and removed files show up while the app is open, and anything that changed while it was closed is found when it starts. Press F5 or the refresh button to look again at once.
 - **Favorites and playlists that last.** They belong to the song or video, not its location. A missing file is greyed out in its place, or hidden if you prefer, and comes back when the file does.
 - **Playlists.** Make them, reorder them by dragging, play or shuffle them, and save them as `.m3u8` files that other players can open.
-- **History.** Every file you open and every list you play, grouped by day, with Play again.
-- **Search and sort.** Search titles, artists, albums, file names and folder names. Sort by title, artist, album, length, size or date added, as a list or as pictures.
+- **History.** Every file you open and every list you play, grouped by day, with Play again. It shows the latest 500; **Show older history** at the bottom brings in more.
+- **Search and sort.** Search titles, artists, albums, file names and folder names. Sort by title, artist, album, length, size or date added, as a list or as pictures. Albums play in disc and track order, and a compilation stays together under its album artist.
 - **Pictures.** Album art for music, from the file or a cover picture in its folder, and a frame from each video. These need `ffmpeg`; without it, everything still works with plain icons.
 - **Profiles.** Each profile has its own folders, favorites, playlists, history and settings, and they share nothing.
 - **Undo.** Removing a folder, deleting a playlist, removing songs from a playlist, clearing the history, forgetting files and restoring a backup can all be undone right after.
@@ -75,7 +75,8 @@ The app is meant to run from this folder like this. There is no installer.
 4. **Play a list.** **Play all** sends everything shown to the player in order. **Shuffle** mixes it first. With files selected, these play only the selected ones.
 5. **Favorites.** Click the star, or press F.
 6. **Playlists.** Right-click files and choose **Add to playlist**. Right-click a playlist in the sidebar to play, shuffle, save as a file, rename or delete it. In an open playlist, drag files to reorder them, or use Alt + Up and Down.
-7. **Right-click a file** for Open with, Show in folder and more.
+7. **Drag files out** of the list onto VLC, a folder in File Explorer or another program, as you would from File Explorer. (In a playlist sorted by its own order, dragging reorders instead.)
+8. **Right-click a file** for Open with, Show in folder and more.
 
 ### When files go missing
 

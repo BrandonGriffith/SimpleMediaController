@@ -3,14 +3,15 @@ import { applyUpdate, type FullState } from '../shared/state-update.ts';
 import type { ActionResult, LibraryState } from '../shared/types.ts';
 import { AppContext, type AppContextValue } from './app-context.ts';
 import { Banner } from './Dialog.tsx';
+import { isDraggingOut } from './drag-out.ts';
 import { ErrorScreen } from './ErrorScreen.tsx';
 import { LibraryView } from './LibraryView.tsx';
 import { Menu, type MenuRequest } from './Menu.tsx';
 import { Note } from './Note.tsx';
 import { ProfileStart } from './ProfileStart.tsx';
-import { forgetDeletedOptions, optionsKey, storedOptions } from './profiles.tsx';
+import { forgetDeletedOptions, optionsKey, storedOptions, viewKey } from './profiles.tsx';
 import { Sidebar } from './Sidebar.tsx';
-import { playlistIn, readOptions, type Options, type ViewId } from './view.ts';
+import { playlistIn, readOptions, readView, type Options, type ViewId } from './view.ts';
 
 const APP_NAME = 'Simple Media Controller';
 
@@ -84,7 +85,15 @@ function StartView({ state }: { state: LibraryState }) {
 }
 
 function ProfileView({ state, profileId }: { state: LibraryState; profileId: number }) {
-  const [chosenView, go] = useState<ViewId>('all');
+  // It opens where it was left.
+  const [chosenView, setChosenView] = useState(() => readView(localStorage.getItem(viewKey(profileId))));
+  const go = useCallback(
+    (next: ViewId) => {
+      setChosenView(next);
+      localStorage.setItem(viewKey(profileId), next);
+    },
+    [profileId],
+  );
   const [options, setOptions] = useState(() => readOptions(storedOptions(profileId)));
   const changeOptions = useCallback(
     (next: Options) => {
@@ -130,25 +139,27 @@ function useFolderDrop(run: (action: Promise<ActionResult>) => Promise<boolean>)
     let inside = 0;
     const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
     const enter = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+      if (!hasFiles(event) || isDraggingOut()) return;
       inside += 1;
       setDropping(true);
     };
     const leave = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+      if (!hasFiles(event) || isDraggingOut()) return;
       inside = Math.max(0, inside - 1);
       if (inside === 0) setDropping(false);
     };
     const over = (event: DragEvent) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
-      event.dataTransfer!.dropEffect = 'copy';
+      // The app's own files, dragged out and back, can't be added.
+      event.dataTransfer!.dropEffect = isDraggingOut() ? 'none' : 'copy';
     };
     const drop = (event: DragEvent) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
       inside = 0;
       setDropping(false);
+      if (isDraggingOut()) return;
       const files = [...event.dataTransfer!.files];
       if (files.length > 0) void run(window.media.addDroppedFolders(files));
     };

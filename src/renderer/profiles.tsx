@@ -6,6 +6,8 @@ import type { MenuEntry } from './Menu.tsx';
 /** The sort order and layout each profile chose. Kept in the window, so they are removed when their profile is. */
 export const optionsKey = (profileId: number) => `view-options:${profileId}`;
 const OLD_OPTIONS_KEY = 'view-options';
+/** The view each profile had open last, to open it there again. */
+export const viewKey = (profileId: number) => `last-view:${profileId}`;
 
 /** Before profiles there was one set of options. It goes to the first profile that opens. */
 export function storedOptions(profileId: number): string | null {
@@ -19,9 +21,10 @@ export function storedOptions(profileId: number): string | null {
 
 /** Nothing of a deleted profile stays behind, even if the window closed while it was being deleted. */
 export function forgetDeletedOptions(profiles: ProfileInfo[]) {
-  const kept = new Set(profiles.map((profile) => optionsKey(profile.id)));
+  const kept = new Set(profiles.flatMap((profile) => [optionsKey(profile.id), viewKey(profile.id)]));
   for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(`${OLD_OPTIONS_KEY}:`) && !kept.has(key)) localStorage.removeItem(key);
+    const perProfile = key.startsWith(`${OLD_OPTIONS_KEY}:`) || key.startsWith('last-view:');
+    if (perProfile && !kept.has(key)) localStorage.removeItem(key);
   }
 }
 

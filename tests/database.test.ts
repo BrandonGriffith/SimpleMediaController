@@ -197,6 +197,9 @@ test('a library from the first version is brought up to date and keeps everythin
   db.exec(`
     DROP TABLE sketches;
     ALTER TABLE history DROP COLUMN play;
+    ALTER TABLE items DROP COLUMN album_artist;
+    ALTER TABLE items DROP COLUMN track;
+    ALTER TABLE items DROP COLUMN disc;
     PRAGMA user_version = 1;
     INSERT INTO items (id, kind, title, file_name, size, added_at) VALUES (1, 'music', 'a', 'a.mp3', 1, 1), (2, 'music', 'b', 'b.mp3', 1, 1);
     INSERT INTO history (id, item_id, opened_at) VALUES (1, 1, 5), (2, 1, 9), (3, 2, 9), (4, 2, 12);`);
@@ -207,6 +210,25 @@ test('a library from the first version is brought up to date and keeps everythin
     [1, null], [2, 2], [3, 2], [4, null],
   ]);
   expect(after.prepare('SELECT count(*) AS n FROM sketches').get()).toEqual({ n: 0 });
+});
+
+test('songs from before track numbers are read again at the next scan, and videos are not', () => {
+  const { db } = start();
+  db.exec(`
+    ALTER TABLE items DROP COLUMN album_artist;
+    ALTER TABLE items DROP COLUMN track;
+    ALTER TABLE items DROP COLUMN disc;
+    PRAGMA user_version = 2;
+    INSERT INTO items (id, kind, title, file_name, size, added_at) VALUES (1, 'music', 'a', 'a.mp3', 1, 1), (2, 'video', 'b', 'b.mp4', 1, 1);
+    INSERT INTO folders (id, path, volume) VALUES (1, 'D:\\Media', 'x');
+    INSERT INTO locations (item_id, folder_id, relative_path, size, modified_ms) VALUES (1, 1, 'a.mp3', 1, 50), (2, 1, 'b.mp4', 1, 50);`);
+  db.close();
+  const { db: after, notice } = start();
+  expect(notice).toBeNull();
+  expect(after.prepare('SELECT item_id, modified_ms FROM locations ORDER BY item_id').all().map((row) => [row.item_id, row.modified_ms])).toEqual([
+    [1, -1], [2, 50],
+  ]);
+  expect(after.prepare('SELECT album_artist, track, disc FROM items WHERE id = 1').get()).toEqual({ album_artist: null, track: null, disc: null });
 });
 
 test('a library from a newer version is left alone', async () => {

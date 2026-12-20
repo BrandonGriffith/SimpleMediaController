@@ -41,6 +41,9 @@ interface ItemRow {
   title: string;
   artist: string | null;
   album: string | null;
+  album_artist: string | null;
+  track: number | null;
+  disc: number | null;
   duration: number | null;
   file_name: string;
   size: number;
@@ -165,6 +168,8 @@ export class Library {
   /** Per folder, as of its last scan. */
   private readonly unsupportedIn = new Map<number, string[]>();
   private readonly unreadableIn = new Map<number, string[]>();
+  /** How many plays History shows. It grows when older ones are asked for, until the profile is opened again. */
+  private historyShown = HISTORY_SHOWN;
 
   constructor(
     private readonly db: DatabaseSync,
@@ -476,7 +481,9 @@ export class Library {
   private identify({ file, print, sketch: made, details }: FreshFile, itemHereBefore: number | undefined): number {
     const name = path.basename(file.relativePath);
     const title = details.title ?? path.basename(name, path.extname(name));
-    const values = [title, details.artist, details.album, details.duration, name, file.size] as const;
+    const values = [
+      title, details.artist, details.album, details.albumArtist, details.track, details.disc, details.duration, name, file.size,
+    ] as const;
 
     const match = this.db.prepare('SELECT item_id FROM fingerprints WHERE fingerprint = ?').get(print) as
       | { item_id: number }
@@ -494,14 +501,17 @@ export class Library {
     if (itemId === undefined) {
       const created = this.db
         .prepare(
-          `INSERT INTO items (title, artist, album, duration, file_name, size, kind, added_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+          `INSERT INTO items (title, artist, album, album_artist, track, disc, duration, file_name, size, kind, added_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
         )
         .get(...values, file.kind, Date.now()) as { id: number };
       itemId = created.id;
     } else {
       this.db
-        .prepare('UPDATE items SET title = ?, artist = ?, album = ?, duration = ?, file_name = ?, size = ? WHERE id = ?')
+        .prepare(
+          `UPDATE items SET title = ?, artist = ?, album = ?, album_artist = ?, track = ?, disc = ?, duration = ?, file_name = ?, size = ?
+           WHERE id = ?`,
+        )
         .run(...values, itemId);
     }
     this.db.prepare('INSERT OR IGNORE INTO fingerprints (fingerprint, item_id) VALUES (?, ?)').run(print, itemId);
@@ -559,6 +569,9 @@ export class Library {
         title,
         artist,
         album,
+        albumArtist: row.album_artist,
+        track: row.track,
+        disc: row.disc,
         duration,
         fileName: row.file_name,
         size,
@@ -757,20 +770,33 @@ export class Library {
   }
 
   /** Newest first. */
-  history(limit = HISTORY_SHOWN): HistoryEntry[] {
+  history(limit = this.historyShown): HistoryEntry[] {
+    return this.historyPage(limit).entries;
+  }
+
+  /** The plays shown, newest first, and whether there are older ones. */
+  historyPage(limit = this.historyShown): { entries: HistoryEntry[]; older: boolean } {
     const rows = this.db
       .prepare('SELECT coalesce(play, id) AS play, item_id, opened_at FROM history ORDER BY id DESC LIMIT ?')
       .all(HISTORY_ROWS) as { play: number; item_id: number; opened_at: number }[];
     const entries: HistoryEntry[] = [];
+    let older = false;
     for (const row of rows) {
       const last = entries.at(-1);
       if (last?.id === row.play) last.itemIds.push(row.item_id);
-      else if (entries.length === limit) break;
-      else entries.push({ id: row.play, itemIds: [row.item_id], openedAt: row.opened_at });
+      else if (entries.length === limit) {
+        older = true;
+        break;
+      } else entries.push({ id: row.play, itemIds: [row.item_id], openedAt: row.opened_at });
     }
     // The rows came newest first, so each list was read backwards.
     for (const entry of entries) entry.itemIds.reverse();
-    return entries;
+    return { entries, older };
+  }
+
+  /** Shows more of the older plays in History. */
+  showOlderHistory(): void {
+    if (this.historyPage().older) this.historyShown += HISTORY_SHOWN;
   }
 
   /** Answers the lines that were removed, for restoreHistory. */

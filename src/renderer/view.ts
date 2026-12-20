@@ -13,6 +13,12 @@ export const VIEW_TITLES = {
   history: 'History',
 } as const;
 
+/** The view last chosen, if it is one. A playlist that is gone meanwhile is dealt with where it is shown. */
+export function readView(saved: string | null): ViewId {
+  if (saved && (Object.hasOwn(VIEW_TITLES, saved) || /^playlist:[1-9]\d{0,15}$/.test(saved))) return saved as ViewId;
+  return 'all';
+}
+
 /** One line of a view. The key is the entry's in playlists and history, where an item can appear twice. */
 export interface Row {
   key: number;
@@ -128,7 +134,7 @@ const searchTexts = new WeakMap<LibraryItem, string>();
 function searchText(item: LibraryItem): string {
   let text = searchTexts.get(item);
   if (text === undefined) {
-    text = plain([item.title, item.artist, item.album, item.fileName, item.folders].filter(Boolean).join('\n'));
+    text = plain([item.title, item.artist, item.albumArtist, item.album, item.fileName, item.folders].filter(Boolean).join('\n'));
     searchTexts.set(item, text);
   }
   return text;
@@ -192,14 +198,20 @@ export function sortRows(rows: readonly Row[], { key, descending }: Sort): Row[]
     return compare(first, second) * direction;
   };
   const title = by((row) => row.item.title, byText, 1);
+  // Within an album: disc, then track. File names often start with the track number, for songs without one.
+  const inAlbum = [
+    by((row) => row.item.disc, byNumber, 1),
+    by((row) => row.item.track, byNumber, 1),
+    by((row) => row.item.fileName, byText, 1),
+  ];
+  // The album's own artist keeps a compilation together, where each song has another artist.
+  const albumArtist = by((row) => row.item.albumArtist || null, byText, 1);
   const album = by((row) => row.item.album || null, byText, 1);
-  // File names usually start with the track number, so they keep an album in order.
-  const fileName = by((row) => row.item.fileName, byText, 1);
   const orders: Record<Exclude<SortKey, 'order'>, ((a: Row, b: Row) => number)[]> = {
     opened: [by((row) => row.openedAt, byNumber)],
     title: [by((row) => row.item.title, byText)],
-    artist: [by((row) => row.item.artist || null, byText), album, fileName],
-    album: [by((row) => row.item.album || null, byText), fileName],
+    artist: [by((row) => row.item.albumArtist || row.item.artist || null, byText), album, ...inAlbum],
+    album: [by((row) => row.item.album || null, byText), albumArtist, ...inAlbum],
     duration: [by((row) => row.item.duration, byNumber), title],
     size: [by((row) => row.item.size, byNumber), title],
     added: [by((row) => row.item.addedAt, byNumber), title],

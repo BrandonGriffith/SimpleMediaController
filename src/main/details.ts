@@ -5,9 +5,14 @@ export interface Details {
   title: string | null;
   artist: string | null;
   album: string | null;
+  /** The artist of the whole album, which keeps a compilation together. */
+  albumArtist: string | null;
+  track: number | null;
+  disc: number | null;
   duration: number | null;
 }
 
+const counted = (number: number | null | undefined) => (number && Number.isSafeInteger(number) && number > 0 ? number : null);
 const usable = (seconds: number | undefined) => (seconds && Number.isFinite(seconds) && seconds > 0 ? seconds : null);
 
 /** Covers formats that music-metadata doesn't know, such as AVI. */
@@ -21,12 +26,15 @@ async function probeDuration(file: string): Promise<number | null> {
 
 /** Reads tags and length. A file it doesn't understand just has no details. */
 export async function readDetails(file: string): Promise<Details> {
-  const details: Details = { title: null, artist: null, album: null, duration: null };
+  const details: Details = { title: null, artist: null, album: null, albumArtist: null, track: null, disc: null, duration: null };
   try {
     const { common, format } = await parseFile(file, { skipCovers: true });
     details.title = common.title?.trim() || null;
     details.artist = common.artist?.trim() || null;
     details.album = common.album?.trim() || null;
+    details.albumArtist = common.albumArtist?.trim() || null;
+    details.track = counted(common.trackNumber);
+    details.disc = counted(common.discNumber);
     details.duration = usable(format.duration);
   } catch {
     // Not a format it knows. The length may still be found below.

@@ -1,5 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from './app-context.ts';
+import { dragOut } from './drag-out.ts';
 import { Icon } from './Icons.tsx';
 import { withUndo } from './undo.ts';
 import { MediaList } from './MediaList.tsx';
@@ -123,6 +124,10 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   }
 
   const itemIds = (from: Row[]) => [...new Set(from.map((row) => row.item.id))];
+  function dragOutOf(row: Row) {
+    const targets = (selection.keys.has(row.key) ? chosen : rowsOf(row)).filter(isAvailable);
+    if (targets.length > 0) void dragOut(itemIds(targets), run);
+  }
   const favorite = (targets: Row[], value: boolean) => run(window.media.setFavorite(itemIds(targets), value));
 
   async function addTo(playlistId: number, name: string, targets: Row[]) {
@@ -411,7 +416,13 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
           onRemove={playlist && (() => void remove(chosen))}
           onMove={canMove ? move : undefined}
           onStep={canMove ? (by) => step(chosen, by) : undefined}
+          onDragOut={dragOutOf}
         />
+      )}
+      {view === 'history' && state.olderHistory && (
+        <div className="older">
+          <button className="link" onClick={() => run(window.media.showOlderHistory())}>Show older history</button>
+        </div>
       )}
     </>
   );
