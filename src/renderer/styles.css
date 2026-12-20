@@ -150,6 +150,7 @@ h1 { min-width: 0; overflow: hidden; font-size: 22px; font-weight: 600; line-hei
 .line, .day { position: absolute; top: 0; right: 12px; left: 12px; }
 .day { height: 42px; padding: 16px 8px 0; }
 .day h2 { font-size: 13px; font-weight: 600; line-height: 22px; }
+.older { padding: 6px 0 4px; text-align: center; }
 .drop { position: absolute; z-index: 2; border-radius: 1px; background: var(--accent-text); pointer-events: none; }
 
 .picture { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 5px; background: var(--picture); color: var(--muted); }

@@ -676,6 +676,24 @@ test('the history is newest first and can be limited', async () => {
   expect(opened()).toEqual([two, one, two]);
   expect(library.history(2).map((entry) => entry.itemIds)).toEqual([[two], [one]]);
   expect(library.history()[0]!.openedAt).toBeGreaterThan(0);
+  expect(library.historyPage(2).older).toBe(true);
+  expect(library.historyPage(3).older).toBe(false);
+});
+
+test('older plays are shown when asked for, and the items they need come with them', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  library.recordOpened(one);
+  for (let times = 0; times < 500; times += 1) library.recordOpened(two);
+  expect(library.historyPage()).toMatchObject({ older: true });
+  expect(library.history()).toHaveLength(500);
+  expect(opened()).not.toContain(one);
+  library.showOlderHistory();
+  expect(library.historyPage()).toMatchObject({ older: false });
+  expect(opened()).toContain(one);
+  // Nothing more to show, so it stays as it is.
+  library.showOlderHistory();
+  expect(library.history()).toHaveLength(502);
 });
 
 test('copies of many items are found at once, in the order asked', async () => {

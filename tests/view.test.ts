@@ -2,12 +2,17 @@ import { describe, expect, test } from 'vitest';
 import type { LibraryItem, LibraryState } from '../src/shared/types.ts';
 import {
   arrange, chosenIn, count, countIn, folderName, formatDay, formatDuration, formatSize, gapBeside, groupPlays, lineWith, linesOf, linkCandidates, matcher,
-  moveEntries, naturalSort, nextIndex, NOTHING, placesOf, playlistIn, readOptions, rowsIn, select, sortRows, type Row, totalLength,
+  moveEntries, naturalSort, nextIndex, NOTHING, placesOf, playlistIn, readOptions, readView, rowsIn, select, sortRows, type Row, totalLength,
 } from '../src/renderer/view.ts';
 
 const item = (id: number, more: Partial<LibraryItem> = {}): LibraryItem => ({
-  id, kind: 'music', title: `Song ${id}`, artist: null, album: null, duration: null, fileName: `${id}.mp3`, size: id * 1000,
+  id, kind: 'music', title: `Song ${id}`, artist: null, album: null, albumArtist: null, track: null, disc: null, duration: null, fileName: `${id}.mp3`, size: id * 1000,
   favorite: false, availability: 'available', addedAt: id, folders: '', ...more,
+});
+test('reads back the view last open, and anything else is All', () => {
+  expect(readView('favorites')).toBe('favorites');
+  expect(readView('playlist:12')).toBe('playlist:12');
+  for (const saved of [null, '', 'toString', 'playlist:', 'playlist:0', 'playlist:1x', 'settings']) expect(readView(saved)).toBe('all');
 });
 test('search also looks at the names of the folders a file is in', () => {
   const untagged = item(1, { title: '01 Track', folders: 'Music\\Beatles\\Abbey Road' });
@@ -17,7 +22,7 @@ test('search also looks at the names of the folders a file is in', () => {
 
 const library = (more: Partial<LibraryState> = {}): LibraryState => ({
   profile: { id: 1, name: 'Mine' }, profiles: [{ id: 1, name: 'Mine' }],
-  folders: [], items: [], playlists: [], history: [], scanning: false, notice: null, unsupported: { count: 0, paths: [] }, unreadable: { count: 0, paths: [] },
+  folders: [], items: [], playlists: [], history: [], olderHistory: false, scanning: false, notice: null, unsupported: { count: 0, paths: [] }, unreadable: { count: 0, paths: [] },
   settings: { hideUnavailable: false, theme: 'dark', playerPath: null }, ...more,
 });
 const rows = (...items: LibraryItem[]): Row[] => items.map((each) => ({ key: each.id, item: each }));
@@ -126,6 +131,22 @@ describe('sorting', () => {
     const by = (id: number, artist: string, album: string, fileName: string) => item(id, { artist, album, fileName });
     const list = rows(by(1, 'B', 'Y', '10 a.mp3'), by(2, 'B', 'Y', '2 z.mp3'), by(3, 'B', 'X', '1.mp3'), by(4, 'A', 'Z', '1.mp3'));
     expect(ids(sortRows(list, { key: 'artist', descending: false }))).toEqual([4, 3, 2, 1]);
+  });
+  test('an album goes by disc and track number, and by file name only for songs without one', () => {
+    const song = (id: number, disc: number | null, track: number | null, fileName: string) =>
+      item(id, { album: 'Live', disc, track, fileName });
+    const list = rows(song(1, 2, 1, 'a.mp3'), song(2, 1, 2, 'Intro.mp3'), song(3, 1, 1, 'Bonus.mp3'), song(4, null, null, '0.mp3'));
+    expect(ids(sortRows(list, { key: 'album', descending: false }))).toEqual([3, 2, 1, 4]);
+  });
+  test('a compilation stays together, sorted by its album artist', () => {
+    const song = (id: number, artist: string, track: number, albumArtist: string | null = 'Various Artists') =>
+      item(id, { artist, albumArtist, album: 'Hits', track });
+    const list = rows(song(1, 'Zed', 1), song(2, 'Abba', 3), song(3, 'Moby', 2), song(4, 'Wire', 1, null));
+    expect(ids(sortRows(list, { key: 'artist', descending: false }))).toEqual([1, 3, 2, 4]);
+    // Two albums with one name, by different artists, don't get mixed up.
+    const twins = rows(item(5, { album: 'Hits', albumArtist: 'B', track: 1 }), item(6, { album: 'Hits', albumArtist: 'A', track: 2 }));
+    expect(ids(sortRows(twins, { key: 'album', descending: false }))).toEqual([6, 5]);
+    expect(matcher('various')(list[0]!.item)).toBe(true);
   });
   test('recently added only goes back 30 days', () => {
     const day = 24 * 60 * 60 * 1000;

@@ -76,8 +76,16 @@ const SECOND = `
     WHERE list.opened_at = history.opened_at;
 `;
 
+/** Track and disc numbers keep an album in order. Songs are read again at the next scan to find them. */
+const THIRD = `
+  ALTER TABLE items ADD COLUMN album_artist TEXT;
+  ALTER TABLE items ADD COLUMN track INTEGER;
+  ALTER TABLE items ADD COLUMN disc INTEGER;
+  UPDATE locations SET modified_ms = -1 WHERE item_id IN (SELECT id FROM items WHERE kind = 'music');
+`;
+
 /** Each one brings a library from the version before it to the next. Only ever add to the end. */
-const VERSIONS = [SCHEMA, SECOND];
+const VERSIONS = [SCHEMA, SECOND, THIRD];
 
 export function transaction<Result>(db: DatabaseSync, work: () => Result): Result {
   db.exec('BEGIN IMMEDIATE');

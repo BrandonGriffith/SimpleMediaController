@@ -11,6 +11,10 @@ export interface LibraryItem {
   title: string;
   artist: string | null;
   album: string | null;
+  /** The artist of the whole album. Null when the tags don't say. */
+  albumArtist: string | null;
+  track: number | null;
+  disc: number | null;
   /** Seconds. */
   duration: number | null;
   fileName: string;
@@ -91,6 +95,8 @@ export interface LibraryState {
   playlists: Playlist[];
   /** Newest first. */
   history: HistoryEntry[];
+  /** There are older plays than those in history. */
+  olderHistory: boolean;
   /** Media of a kind the app doesn't list. */
   unsupported: FileList;
   /** Files and folders that Windows didn't let the app read. */
@@ -143,6 +149,8 @@ export interface AppApi {
   createPlaylist(name: string, itemIds: number[]): Promise<CreateResult>;
   /** Writes the playlist to an .m3u8 file the user chooses, for other players. */
   savePlaylistFile(playlistId: number): Promise<SaveResult>;
+  /** Starts dragging the files of these items out of the window, to a player or a folder. */
+  dragFiles(itemIds: number[]): Promise<ActionResult>;
   renamePlaylist(playlistId: number, name: string): Promise<ActionResult>;
   deletePlaylist(playlistId: number): Promise<UndoResult>;
   addToPlaylist(playlistId: number, itemIds: number[]): Promise<ActionResult>;
@@ -152,6 +160,7 @@ export interface AppApi {
   /** Takes every entry of the playlist, in the new order. */
   reorderPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
 
+  showOlderHistory(): Promise<ActionResult>;
   clearHistory(): Promise<UndoResult>;
   /** Undoes the last deleted playlist or cleared history. */
   undo(token: number): Promise<ActionResult>;
