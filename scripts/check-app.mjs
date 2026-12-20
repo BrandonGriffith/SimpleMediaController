@@ -42,7 +42,9 @@ function sound(seed, bytes = 16_000) {
 
 /** Starts the app and drives its page through Chromium's debugging connection. */
 async function launch(folder) {
-  const child = spawn(process.execPath, ['scripts/start.mjs', `--remote-debugging-port=${PORT}`], {
+  // Otherwise a page that is covered by another window says it has no size.
+  const uncovered = '--disable-features=CalculateNativeWinOcclusion';
+  const child = spawn(process.execPath, ['scripts/start.mjs', `--remote-debugging-port=${PORT}`, uncovered], {
     cwd: root,
     env: {
       ...process.env,
@@ -143,10 +145,13 @@ async function launch(folder) {
     },
   };
   running = app;
+  // The window can be found before its page has finished opening.
+  if (!(await app.until(() => run(ready).catch(() => false)))) throw new Error(`The page did not open. ${log}`);
   return app;
 }
 
 const sidebar = (name) => `[...document.querySelectorAll('nav button')].find((button) => button.textContent.trim().startsWith('${name}'))`;
+const ready = `Boolean(window.media && document.querySelector('nav button'))`;
 const rowsShown = `document.querySelectorAll('[id^=row-]').length`;
 
 const PLACE = { x: 60, y: 40, width: 820, height: 560, maximized: false };
@@ -168,7 +173,12 @@ async function checkSmallLibrary() {
   // Playing a list
   const played = await app.run(`window.media.playList([${ids.slice(0, 2)}], false)`);
   state = await app.state();
-  check('playing a list is remembered in the history', played.ok && state.history.length === 2, { played, history: state.history });
+  check('playing a list is remembered in the history', played.ok && state.history.length === 1 && state.history[0].itemIds.length === 2, { played, history: state.history });
+  await app.click(sidebar('History'));
+  const closed = await app.run(rowsShown);
+  await app.click(`document.querySelector('[data-action=list]')`);
+  const opened = await app.run(rowsShown);
+  check('a played list is one line that opens', closed === 1 && opened === 3, { closed, opened });
 
   // Removing from a playlist, and undoing it
   await app.run(`window.media.createPlaylist('Mix', [${ids}])`);
@@ -202,6 +212,18 @@ async function checkSmallLibrary() {
   writeFileSync(path.join(small, 'notes.txt'), 'made up');
   await wait(4000);
   check('a text file doesn’t start a scan', (await app.run('window.scans')) === 0, await app.run('window.scans'));
+
+  writeFileSync(path.join(small, 'story.aax'), 'made up');
+  const skipped = await app.until(() => app.run(`document.querySelector('.info').textContent.includes('1 file skipped')`)
+    .then(async (shown) => shown || (await app.click(sidebar('All')), false)));
+  check('a file it can’t list is mentioned', skipped, (await app.state()).unsupported);
+
+  // A crash of the page
+  void app.send('Page.crash').catch(() => {});
+  await wait(1000);
+  const recovered = await app.until(
+    () => Promise.race([app.run(`Boolean(${sidebar('Mix')})`).catch(() => false), wait(1000).then(() => false)]), 10_000);
+  check('a crashed window comes back by itself', recovered);
 
   // A file that arrives slowly
   const slow = sound(9, 120_000);

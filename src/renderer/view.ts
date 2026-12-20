@@ -1,4 +1,4 @@
-import type { HistoryEntry, LibraryItem, LibraryState, Playlist, PlaylistEntry, PlaylistPlace } from '../shared/types.ts';
+import type { LibraryItem, LibraryState, Playlist, PlaylistEntry, PlaylistPlace } from '../shared/types.ts';
 
 // What each view shows, and how it is written. No React and no window here, so it can be tested alone.
 
@@ -18,7 +18,16 @@ export interface Row {
   key: number;
   item: LibraryItem;
   openedAt?: number;
+  /** Which entry of the history this belongs to. */
+  play?: number;
+  /** Set on the line that stands for a whole list that was played. Its item is the first of them. */
+  list?: { rows: Row[]; open: boolean };
+  /** Belongs to the opened list above it. */
+  inside?: boolean;
 }
+
+/** The files a line stands for. */
+export const rowsOf = (row: Row): Row[] => row.list?.rows ?? [row];
 
 export const isAvailable = (row: Row) => row.item.availability === 'available';
 
@@ -41,13 +50,9 @@ function itemsById(items: readonly LibraryItem[]): Map<number, LibraryItem> {
 
 export function rowsIn(state: LibraryState, view: ViewId): Row[] {
   const itemRows = (keep: (item: LibraryItem) => boolean) => state.items.filter(keep).map((item) => ({ key: item.id, item }));
-  const entryRows = (entries: readonly (HistoryEntry | { id: number; itemId: number })[]) => {
-    const items = itemsById(state.items);
-    return entries.flatMap((entry): Row[] => {
-      const item = items.get(entry.itemId);
-      if (!item) return [];
-      return [{ key: entry.id, item, ...('openedAt' in entry && { openedAt: entry.openedAt }) }];
-    });
+  const row = (key: number, itemId: number, more?: Partial<Row>): Row[] => {
+    const item = itemsById(state.items).get(itemId);
+    return item ? [{ key, item, ...more }] : [];
   };
   switch (view) {
     case 'all':
@@ -60,9 +65,12 @@ export function rowsIn(state: LibraryState, view: ViewId): Row[] {
     case 'favorites':
       return itemRows((item) => item.favorite);
     case 'history':
-      return entryRows(state.history);
+      // The database numbers the files of a list one after another, starting with the entry's own number.
+      return state.history.flatMap(({ id, itemIds, openedAt }) =>
+        itemIds.flatMap((itemId, at) => row(id + at, itemId, { openedAt, play: id })),
+      );
     default:
-      return entryRows(playlistIn(state, view)?.entries ?? []);
+      return (playlistIn(state, view)?.entries ?? []).flatMap((entry) => row(entry.id, entry.itemId));
   }
 }
 
@@ -71,6 +79,32 @@ const withoutHidden = (rows: readonly Row[], hideUnavailable: boolean) => (hideU
 /** How many rows a view shows before any search. */
 export const countIn = (state: LibraryState, view: ViewId) =>
   withoutHidden(rowsIn(state, view), state.settings.hideUnavailable).length;
+
+/** Puts each list that was played on one line, followed by its files if it is opened. */
+export function groupPlays(rows: readonly Row[], open: ReadonlySet<number>): Row[] {
+  const result: Row[] = [];
+  for (let start = 0, end = 0; start < rows.length; start = end) {
+    const first = rows[start]!;
+    end = start + 1;
+    while (end < rows.length && rows[end]!.play === first.play) end += 1;
+    const { play } = first;
+    if (play === undefined || end - start === 1) {
+      result.push(...rows.slice(start, end));
+      continue;
+    }
+    const list = { rows: rows.slice(start, end), open: open.has(play) };
+    // Below zero, so it can't be mistaken for a file's own key.
+    result.push({ ...first, key: -play, list });
+    if (list.open) result.push(...list.rows.map((row) => ({ ...row, inside: true })));
+  }
+  return result;
+}
+
+/** The files that are selected, by themselves or with the list they are in. Only counts what is on screen. */
+export function chosenIn(lines: readonly Row[], keys: ReadonlySet<number>): Row[] {
+  const chosen = lines.filter((row) => keys.has(row.key)).flatMap(rowsOf);
+  return [...new Map(chosen.map((row) => [row.key, row])).values()];
+}
 
 // Search
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { LibraryItem, LibraryState } from '../src/shared/types.ts';
 import {
-  arrange, count, countIn, folderName, formatDay, formatDuration, formatSize, gapBeside, lineWith, linesOf, linkCandidates, matcher,
+  arrange, chosenIn, count, countIn, folderName, formatDay, formatDuration, formatSize, gapBeside, groupPlays, lineWith, linesOf, linkCandidates, matcher,
   moveEntries, naturalSort, nextIndex, NOTHING, placesOf, playlistIn, readOptions, rowsIn, select, sortRows, type Row,
 } from '../src/renderer/view.ts';
 
@@ -10,7 +10,7 @@ const item = (id: number, more: Partial<LibraryItem> = {}): LibraryItem => ({
   favorite: false, availability: 'available', addedAt: id, ...more,
 });
 const library = (more: Partial<LibraryState> = {}): LibraryState => ({
-  folders: [], items: [], playlists: [], history: [], scanning: false, notice: null,
+  folders: [], items: [], playlists: [], history: [], scanning: false, notice: null, unsupported: { count: 0, paths: [] },
   settings: { hideUnavailable: false, theme: 'dark', playerPath: null }, ...more,
 });
 const rows = (...items: LibraryItem[]): Row[] => items.map((each) => ({ key: each.id, item: each }));
@@ -26,7 +26,9 @@ describe('what each view shows', () => {
       item(4, { availability: 'gone' }),
     ],
     playlists: [{ id: 7, name: 'Trip', entries: [{ id: 70, itemId: 4 }, { id: 71, itemId: 1 }, { id: 72, itemId: 1 }] }],
-    history: [{ id: 91, itemId: 1, openedAt: 20 }, { id: 90, itemId: 4, openedAt: 10 }, { id: 89, itemId: 99, openedAt: 5 }],
+    history: [
+      { id: 91, itemIds: [1], openedAt: 20 }, { id: 90, itemIds: [4], openedAt: 10 }, { id: 89, itemIds: [99], openedAt: 5 },
+    ],
   });
 
   test('gone items are only in favorites, playlists and history', () => {
@@ -42,6 +44,28 @@ describe('what each view shows', () => {
   test('playlists and history use the entry, so the same item can appear twice', () => {
     expect(keys(rowsIn(state, 'playlist:7'))).toEqual([70, 71, 72]);
     expect(rowsIn(state, 'history')[0]).toMatchObject({ key: 91, openedAt: 20 });
+  });
+
+  test('a played list is one line in the history until it is opened', () => {
+    const played = library({
+      items: [item(1), item(2, { availability: 'gone' }), item(3)],
+      history: [{ id: 20, itemIds: [3], openedAt: 9 }, { id: 10, itemIds: [1, 2, 1], openedAt: 5 }],
+    });
+    const { shown } = arrange(rowsIn(played, 'history'), '', naturalSort('opened'), false);
+    expect(ids(shown)).toEqual([3, 1, 2, 1]);
+    const closed = groupPlays(shown, new Set());
+    expect(keys(closed)).toEqual([20, -10]);
+    expect(closed[1]!.list).toMatchObject({ open: false });
+    const open = groupPlays(shown, new Set([10]));
+    expect(keys(open)).toEqual([20, -10, 10, 11, 12]);
+
+    expect(keys(chosenIn(closed, new Set([-10])))).toEqual([10, 11, 12]);
+    // A file that was selected before its list was closed is out of sight.
+    expect(chosenIn(closed, new Set([11]))).toEqual([]);
+    expect(keys(chosenIn(open, new Set([-10, 11])))).toEqual([10, 11, 12]);
+
+    const hidden = arrange(rowsIn(played, 'history'), '', naturalSort('opened'), true).shown;
+    expect(groupPlays(hidden, new Set())[1]!.list!.rows).toHaveLength(2);
   });
 
   test('a playlist that no longer exists is empty', () => {

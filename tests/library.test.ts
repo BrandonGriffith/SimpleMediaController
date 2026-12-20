@@ -36,6 +36,15 @@ afterEach(async () => {
   await rm(base, { recursive: true });
 });
 
+/** Noise, because real recordings hardly ever repeat themselves. */
+function noise(seed: number, length: number): Buffer {
+  const sound = Buffer.alloc(length);
+  for (let at = 0, state = seed * 7919 + 1; at < length; at += 1) {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    sound[at] = state >>> 16;
+  }
+  return sound;
+}
 /** A real WAV file. The seed makes the sound unique; the title is a tag. */
 function wav(seed: number, seconds = 1, title?: string): Buffer {
   const chunk = (id: string, data: Buffer) => {
@@ -53,7 +62,7 @@ function wav(seed: number, seconds = 1, title?: string): Buffer {
   format.writeUInt16LE(8, 14);
   const parts = [Buffer.from('WAVE'), chunk('fmt ', format)];
   if (title) parts.push(chunk('LIST', Buffer.concat([Buffer.from('INFO'), chunk('INAM', Buffer.from(`${title}\0`))])));
-  parts.push(chunk('data', Buffer.alloc(8000 * seconds, seed)));
+  parts.push(chunk('data', noise(seed, 8000 * seconds)));
   return chunk('RIFF', Buffer.concat(parts));
 }
 async function put(file: string, data: Buffer) {
@@ -82,7 +91,7 @@ const entriesOf = (id: number) => library.playlists().find((playlist) => playlis
 const itemsIn = (id: number) => entriesOf(id).map((entry) => entry.itemId);
 const byId = (id: number) => library.items().find((item) => item.id === id);
 const playlistNow = (id: number) => itemsIn(id).map((itemId) => `${byId(itemId)!.title}: ${byId(itemId)!.availability}`);
-const opened = () => library.history().map((entry) => entry.itemId);
+const opened = () => library.history().flatMap((entry) => entry.itemIds);
 const whole = ['three: available', 'two: available', 'one: available'];
 
 test('these tests use the database built into Electron', () => {
@@ -251,6 +260,39 @@ test('editing tags keeps the same item, and older copies still match', async () 
   await put(at('E', 'Backup', 'two.wav'), original);
   await library.addFolder(at('E', 'Backup'));
   expect(count('items')).toBe(3);
+});
+
+test('a different song of the same length never takes over a favorite', async () => {
+  const { two } = await organized();
+  await rename(at('E', 'Music', 'two.wav'), at('E', 'Music', 'two old.wav'));
+  await put(at('E', 'Music', 'two.wav'), wav(99));
+  await library.rescan();
+  expect(library.items()).toHaveLength(4);
+  expect(path.basename((await library.findCopy(two))!)).toBe('two old.wav');
+  expect(library.items().filter((item) => item.favorite).map((item) => item.id)).toEqual([two]);
+
+  await put(at('E', 'Music', 'two old.wav'), wav(98));
+  await library.rescan();
+  expect(byId(two)).toMatchObject({ favorite: true, availability: 'gone' });
+});
+
+test('files from an earlier version get a sketch, so editing their tags still works', async () => {
+  const { two } = await organized();
+  db.exec('DELETE FROM sketches');
+  await library.rescan();
+  expect(count('sketches')).toBe(3);
+  await put(at('E', 'Music', 'two.wav'), wav(2, 1, 'A better title'));
+  await library.rescan();
+  expect(find('A better title')).toMatchObject({ id: two, favorite: true });
+});
+
+test('names media files it doesn’t list', async () => {
+  await put(at('E', 'Music', 'Books', 'story.aax'), Buffer.from('x'));
+  await put(at('E', 'Music', 'notes.txt'), Buffer.from('x'));
+  const folder = await library.addFolder(at('E', 'Music'));
+  expect(library.unsupported()).toEqual({ count: 1, paths: [at('E', 'Music', 'Books', 'story.aax')] });
+  await library.removeFolder(folder);
+  expect(library.unsupported().count).toBe(0);
 });
 
 test('a different file under an old name is a new item, and the old one is remembered', async () => {
@@ -574,7 +616,7 @@ test('the history is newest first and can be limited', async () => {
   library.recordOpened(one);
   library.recordOpened(two);
   expect(opened()).toEqual([two, one, two]);
-  expect(library.history(2).map((entry) => entry.itemId)).toEqual([two, one]);
+  expect(library.history(2).map((entry) => entry.itemIds)).toEqual([[two], [one]]);
   expect(library.history()[0]!.openedAt).toBeGreaterThan(0);
 });
 
@@ -709,7 +751,12 @@ test('a list that is played is recorded in order, at one time', async () => {
   library.recordOpened([one, two, one]);
   library.recordOpened([]);
   expect(opened()).toEqual([one, two, one]);
-  expect(new Set(library.history().map((entry) => entry.openedAt)).size).toBe(1);
+  expect(library.history()).toHaveLength(1);
+  // Long lists don't push out what was opened before them.
+  library.clearHistory();
+  library.recordOpened(two);
+  for (let n = 0; n < 3; n += 1) library.recordOpened(Array.from({ length: 200 }, () => one));
+  expect(library.history().map((entry) => entry.itemIds.length)).toEqual([200, 200, 200, 1]);
 });
 
 test('entries removed from a playlist can be put back where they were', async () => {

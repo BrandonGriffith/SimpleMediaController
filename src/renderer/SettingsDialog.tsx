@@ -4,7 +4,7 @@ import { Dialog } from './Dialog.tsx';
 
 const THEMES: [Theme, string][] = [['dark', 'Dark'], ['light', 'Light'], ['system', 'Same as Windows']];
 const KEYS: [string, string][] = [
-  ['Enter', 'Open the file'],
+  ['Enter', 'Open the file, or show a played list'],
   ['Arrow keys', 'Move around'],
   ['Shift + arrow keys', 'Select several'],
   ['Space', 'Select or unselect one'],
@@ -13,6 +13,8 @@ const KEYS: [string, string][] = [
   ['F', 'Add to or remove from favorites'],
   ['Shift + F10', 'Open the menu for a file'],
   ['Ctrl + F', 'Search'],
+  ['Ctrl + Plus or Minus', 'Make everything larger or smaller'],
+  ['Ctrl + 0', 'Go back to the normal size'],
   ['Alt + Up or Down', 'Move within a playlist'],
   ['Delete', 'Remove from a playlist'],
   ['Ctrl + Z', 'Undo that, while its message shows'],

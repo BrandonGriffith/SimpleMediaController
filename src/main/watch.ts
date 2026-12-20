@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
-import { isMediaName, isSkippedFolder } from './scan.ts';
+import { isMediaName, isSkippedFolder, isUnsupportedName } from './scan.ts';
 
 const SETTLED_MS = 60_000;
 
@@ -105,7 +105,7 @@ export class FolderWatcher {
       if (this.watched.get(id) !== entry) return;
       // The folder itself is gone, and the watcher would hold on to the one above it.
       if (event === 'unlinkDir' && path.relative(folder, changed) === '') this.drop(id, entry);
-      if (event === 'addDir' || event === 'unlinkDir' || isMediaName(changed)) this.changed(id);
+      if (event === 'addDir' || event === 'unlinkDir' || isMediaName(changed) || isUnsupportedName(changed)) this.changed(id);
     });
     entry.watcher.on('error', (error) => {
       if (this.watched.get(id) !== entry || isOnlyInside(folder, error)) return;

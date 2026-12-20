@@ -29,8 +29,8 @@ Each item gets a **fingerprint**: its size plus a hash of 16 small samples sprea
 | The same file is in two folders | One library entry with two locations. Opening it uses whichever copy is available. |
 | A drive is unplugged | Items show as "offline". Nothing is treated as deleted. |
 | A drive comes back with another letter | Recognized, because the drive's own ID is stored, not just its letter. |
-| You edit a song's tags (same path, similar length) | Kept as the same item, with a new fingerprint. |
-| A different file takes over an old name | Treated as a new item. The old one is still remembered if it was a favorite, in a playlist or in the history. |
+| You edit a song's tags (same path, same length, and mostly the same contents) | Kept as the same item, with a new fingerprint. |
+| A different file takes over an old name, even one of the same length | Treated as a new item. The old one is still remembered if it was a favorite, in a playlist or in the history. |
 | A file is still being copied in | Added once it stops changing, so a half-copied file doesn't become an item of its own. |
 | A playlist contains a missing file | Greyed out in its place, or hidden if you set that. Left out when the playlist is played. |
 
@@ -93,7 +93,8 @@ The library is one file in `SimpleMediaController Data` in the user's home folde
 - `folders`: path, drive ID, active or removed, online or offline
 - `settings`: such as whether unavailable files are hidden
 - `playlists` and `playlist_items` (with order)
-- `history`: item, when it was opened
+- `sketches`: a summary of each item's contents, to tell a tag edit from a different file
+- `history`: item, when it was opened, and which files were played together as a list
 
 The small pictures are beside it in `thumbnails`. They aren't backed up, because the app can make them again. Forgetting an item deletes its picture.
 
@@ -118,7 +119,7 @@ Privacy (the user's decision, 2026-12-19):
 - **One file:** Windows opens it with its default program, the same as double-clicking it in File Explorer. Any format works if you have a program for it, and changing the default in Windows changes it here too.
 - **A playlist:** the app writes a temporary M3U file and opens it in VLC, which is installed, or another player you pick in settings. It opens VLC directly, because Windows may open playlist files in its own Media Player. The playlist gets its own VLC window with repeat and shuffle off, because either one, if turned on in VLC, would spoil the order. The saved VLC settings aren't changed.
 
-Because playback happens in another program, the app knows that you opened something but not how much you watched. Playing a list puts every file in it in the history, even if you stop partway. Pausing, volume and resuming belong to that player.
+Because playback happens in another program, the app knows that you opened something but not how much you watched. Playing a list puts every file in it in the history, even if you stop partway. The list is shown as one line you can open. Pausing, volume and resuming belong to that player.
 
 `.ts` can be a video or a TypeScript code file, so the app checks inside before listing one.
 
