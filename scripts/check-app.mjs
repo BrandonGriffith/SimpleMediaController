@@ -293,20 +293,59 @@ async function checkProfiles(app) {
   check('each profile keeps its own list or pictures choice',
     (await app.run(`document.querySelector('[aria-label=List]')?.getAttribute('aria-pressed')`)) === 'true');
 
+  check('the window title names the profile', (await app.run('document.title')) === 'Mine – Simple Media Controller');
+
+  // A mistake, undone with the backup made when Mine was opened again, once its scan is done.
+  await app.until(async () => !(await app.state()).scanning);
+  await wait(300);
+  const oops = await app.run(`window.media.createPlaylist('Oops', [])`);
+  await app.click(`document.querySelector('.nav-item.settings')`);
+  await app.click(button('Restore a backup'));
+  await app.until(() => app.run(`Boolean(document.querySelector('dialog input[name=backup]'))`));
+  await app.click(`document.querySelector('dialog button.danger')`);
+  await app.until(async () => !(await app.state()).playlists.some((playlist) => playlist.name === 'Oops'));
+  const restored = await app.state();
+  check('a backup can be restored from Settings', oops.ok && restored.profile?.name === 'Mine' &&
+    restored.playlists.map((playlist) => playlist.name).join() === 'Mix', restored.playlists);
+
+  // As if a newer version of the app had saved it.
   const otherId = other.profile.id;
   const otherFolder = path.join(data, 'profiles', String(otherId));
-  const hadFiles = existsSync(path.join(otherFolder, 'library.db'));
-  await app.run(`window.media.switchProfile(${otherId})`);
+  const hadFiles = existsSync(path.join(otherFolder, 'library.db')) && existsSync(path.join(data, 'backups', String(otherId)));
+  const newer = new DatabaseSync(path.join(otherFolder, 'library.db'));
+  newer.exec('PRAGMA user_version = 99');
+  newer.close();
+  const refused = await app.run(`window.media.switchProfile(${otherId})`);
+  await wait(300);
+  check('a profile that can’t be opened leaves you where you were', !refused.ok && refused.message.includes('newer version') &&
+    (await app.state()).profile?.name === 'Mine', refused);
+
+  // Deleting the open profile goes to the last one used, here one that can't be opened.
+  await app.run(`window.media.renameProfile(${otherId}, 'Broken')`);
+  await app.run(`window.media.createProfile('Spare')`);
+  await app.until(async () => (await app.state()).profile?.name === 'Spare');
+  const index = path.join(data, 'profiles.json');
+  writeFileSync(index, JSON.stringify({ ...JSON.parse(readFileSync(index, 'utf8')), last: otherId }));
   await app.click(`document.querySelector('.nav-item.profile')`);
   await app.click(button('Delete profile'));
   await app.click(`document.querySelector('dialog button.danger')`);
+  await app.until(() => app.run(`Boolean(document.querySelector('.start'))`));
+  const stuck = await app.state();
+  check('then the start screen says why', stuck.profile === null && stuck.notice?.includes('“Broken” could not be opened') &&
+    stuck.profiles.map((profile) => profile.name).join() === 'Broken,Mine', stuck);
+  check('the window title is plain without a profile', (await app.run('document.title')) === 'Simple Media Controller');
+
+  await app.click(`document.querySelector('[aria-label="More for Broken"]')`);
+  await app.click(button('Delete profile'));
+  await app.click(`document.querySelector('dialog button.danger')`);
   await app.until(async () => (await app.state()).profiles.length === 1);
-  const after = await app.state();
   const keys = await app.run('Object.keys(localStorage)');
-  check('deleting a profile leaves nothing of it behind', hadFiles && after.profile?.name === 'Mine' && after.profiles.length === 1 &&
-    !existsSync(otherFolder) && !existsSync(path.join(data, 'backups', String(otherId))) && !keys.includes(`view-options:${otherId}`),
-    { profile: after.profile, left: existsSync(otherFolder), keys });
-  check('the first profile still has its playlist', after.playlists[0]?.name === 'Mix');
+  check('a profile that can’t be opened can be deleted, leaving nothing behind', hadFiles && !existsSync(otherFolder) &&
+    !existsSync(path.join(data, 'backups', String(otherId))) && !keys.includes(`view-options:${otherId}`), { left: existsSync(otherFolder), keys });
+
+  await app.click(button('Mine'));
+  await app.until(async () => (await app.state()).profile?.name === 'Mine');
+  check('the first profile still has its playlist', (await app.state()).playlists[0]?.name === 'Mix');
 }
 
 async function checkAfterRestart() {

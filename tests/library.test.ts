@@ -644,6 +644,18 @@ test('the history is newest first and can be limited', async () => {
   expect(library.history()[0]!.openedAt).toBeGreaterThan(0);
 });
 
+test('history lines that could never be shown are removed', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  library.recordOpened(Array.from({ length: 20_003 }, () => one));
+  expect(count('history')).toBe(20_000);
+  library.recordOpened(two);
+  expect(count('history')).toBe(20_000);
+  expect(opened()[0]).toBe(two);
+  // The oldest line, from organized(), went first.
+  expect(db.prepare('SELECT count(*) AS n FROM history WHERE item_id = ?').get(two)).toEqual({ n: 1 });
+});
+
 test('only items that are gone can be forgotten, all or none', async () => {
   const { folder, two, playlist } = await organized();
   const one = find('one')!.id;

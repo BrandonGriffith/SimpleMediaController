@@ -97,6 +97,12 @@ export interface LibraryState {
   notice: string | null;
 }
 
+export interface BackupInfo {
+  /** The day it is from, as YYYY-MM-DD. */
+  date: string;
+  savedAt: number;
+}
+
 export type ActionResult = { ok: true } | { ok: false; message: string };
 export type CreateResult = { ok: true; id: number } | { ok: false; message: string };
 
@@ -153,4 +159,8 @@ export interface AppApi {
   renameProfile(profileId: number, name: string): Promise<ActionResult>;
   /** Permanently deletes the profile's library, settings, pictures and backups. The media files are not touched. */
   deleteProfile(profileId: number): Promise<ActionResult>;
+  /** The open profile's backups, newest first. */
+  listBackups(): Promise<BackupInfo[]>;
+  /** Replaces the open profile's library with its backup from that day. */
+  restoreBackup(date: string): Promise<ActionResult>;
 }

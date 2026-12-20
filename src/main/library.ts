@@ -64,7 +64,7 @@ const SETTLE_MS = 1500;
 const LONGEST_RETRY_MS = 15_000;
 /** A list that was played counts as one. */
 const HISTORY_SHOWN = 500;
-/** Keeps the history from slowing everything down when long lists are played often. */
+/** Keeps the history from slowing everything down when long lists are played often. Older lines are removed. */
 const HISTORY_ROWS = 20_000;
 const LISTED_PATHS = 200;
 const LONGEST_NAME = 200;
@@ -582,6 +582,10 @@ export class Library {
         const added = add.get(id, now, play) as { id: number };
         play ??= added.id;
       }
+      // Older lines could never be shown, and would keep forgotten files from being cleaned up.
+      this.db
+        .prepare('DELETE FROM history WHERE id <= (SELECT id FROM history ORDER BY id DESC LIMIT 1 OFFSET ?)')
+        .run(HISTORY_ROWS);
     });
   }
 

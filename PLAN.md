@@ -87,7 +87,7 @@ The user's decision (2026-12-19): use the database built into Electron, and don'
 
 Everything is kept per profile (the user's decision, 2026-12-20). Each profile is a folder, `SimpleMediaController Data\profiles\<number>`, in the user's home folder, outside the project so it can't end up on GitHub. Nothing is shared between profiles: tracking a folder in one has no effect on another. The only shared file, `profiles.json`, says which profile was used last and where the window was. Profile numbers are never used twice.
 
-Deleting a profile permanently deletes its folder and its backup folder, and the window forgets its sort and layout choices. Nothing of it is kept; a new profile starts empty. The music and video files themselves are never touched. A library from before profiles moved into a first profile named "My library", backups and pictures included.
+Deleting a profile permanently deletes its folder and its backup folder, and the window forgets its sort and layout choices. Nothing of it is kept; a new profile starts empty. A profile that can't be opened leaves the user in the one they were in, and the start screen can still rename or delete it. The music and video files themselves are never touched. A library from before profiles moved into a first profile named "My library", backups and pictures included.
 
 Each profile's library is one file:
 
@@ -107,6 +107,8 @@ Safeguards:
 - Related changes are saved together or not at all, so a crash can't leave half a change.
 - Dated backups go to `Documents\SimpleMediaController backups\<profile number>`: one a day, made at startup and when the app closes, keeping the newest 14.
 - If the file is ever damaged, it is set aside, never overwritten, and the newest good backup is loaded with a message saying so.
+- Settings has "Restore a backup…", to undo a mistake such as a deleted playlist. Only a backup that opens cleanly replaces the library.
+- The history keeps its newest 20,000 lines, the most that can be shown; older ones are removed as new ones are added.
 - Only one copy of the app runs at a time.
 
 Entries are marked, not deleted, when files or folders go away.
