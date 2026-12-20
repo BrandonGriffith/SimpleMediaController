@@ -58,9 +58,11 @@ export class Thumbnails {
     for (const id of ids) await this.removeOlder(id, '');
   }
 
-  close(): void {
+  /** Stops making pictures, and waits until none is being saved. */
+  async close(): Promise<void> {
     this.stop.abort();
     for (const next of this.waiting.splice(0)) next();
+    await Promise.allSettled([...this.jobs.values()]);
   }
 
   private async findOrMake(item: PictureItem, file: string, key: string, picture: string): Promise<string | null> {

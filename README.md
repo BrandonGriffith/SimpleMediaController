@@ -33,4 +33,4 @@ GitHub runs the last three on every pull request.
 
 ## Your data
 
-The library is saved in `SimpleMediaController Data` in your home folder, with daily backups in `Documents\SimpleMediaController backups`. Both are outside this project. Set `SMC_DATA_DIR` to use another folder for testing.
+Each profile's library is saved in `SimpleMediaController Data\profiles` in your home folder, with daily backups in `Documents\SimpleMediaController backups`. Both are outside this project. Profiles share nothing, and deleting one deletes its library and backups for good. Set `SMC_DATA_DIR` to use another folder for testing.

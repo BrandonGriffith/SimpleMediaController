@@ -108,6 +108,7 @@ export class Library {
   onProgress: (() => void) | null = null;
   private readonly order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   private queue: Promise<unknown> = Promise.resolve();
+  private closed = false;
   private running: { folderId: number; stop: AbortController } | null = null;
   /** Folders with files that were still changing, and how many scans in a row found some. */
   private readonly unsettled = new Map<number, { tries: number; timer: NodeJS.Timeout }>();
@@ -127,7 +128,7 @@ export class Library {
 
   /** Scans run one at a time, so they can't work from each other's half-finished results. */
   private inOrder<Result>(work: () => Promise<Result>): Promise<Result> {
-    const result = this.queue.then(work);
+    const result = this.queue.then(() => (this.closed ? Promise.reject(new Error('This profile was closed.')) : work()));
     this.queue = result.catch(() => undefined);
     return result;
   }
@@ -203,8 +204,18 @@ export class Library {
     return null;
   }
 
+  /** Stops what is running, and waits for it, so the database can be closed safely afterwards. */
+  async close(): Promise<void> {
+    this.closed = true;
+    this.running?.stop.abort();
+    for (const { timer } of this.unsettled.values()) clearTimeout(timer);
+    this.unsettled.clear();
+    await this.queue;
+  }
+
   /** Ends quietly, without saving anything more, if the folder is removed meanwhile. */
   private async scan(folderId: number): Promise<void> {
+    if (this.closed) return;
     const stop = new AbortController();
     this.running = { folderId, stop };
     try {

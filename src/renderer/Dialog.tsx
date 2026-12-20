@@ -98,12 +98,14 @@ export function Confirm({ title, children, confirm, onConfirm }: ConfirmProps) {
 interface NameDialogProps {
   title: string;
   name?: string;
+  /** What is being named. */
+  label?: string;
   confirm: string;
   /** Answers whether it worked. If not, the dialog stays open with what was typed. */
   onName: (name: string) => Promise<boolean>;
 }
 
-export function NameDialog({ title, name: startName = '', confirm, onName }: NameDialogProps) {
+export function NameDialog({ title, name: startName = '', label = 'Playlist name', confirm, onName }: NameDialogProps) {
   const { closeDialog } = useApp();
   const [name, setName] = useState(startName);
   const [busy, setBusy] = useState(false);
@@ -128,7 +130,7 @@ export function NameDialog({ title, name: startName = '', confirm, onName }: Nam
       }
     >
       <label className="field">
-        Playlist name
+        {label}
         <input
           data-autofocus
           type="text"

@@ -60,6 +60,12 @@ export interface FileList {
 
 export type Theme = 'dark' | 'light' | 'system';
 
+/** Each profile has a library of its own. Nothing is shared between them. */
+export interface ProfileInfo {
+  id: number;
+  name: string;
+}
+
 export interface Settings {
   hideUnavailable: boolean;
   theme: Theme;
@@ -68,6 +74,10 @@ export interface Settings {
 }
 
 export interface LibraryState {
+  /** The profile on screen. Null when there is none, and one has to be made. */
+  profile: ProfileInfo | null;
+  /** All of them, by name. */
+  profiles: ProfileInfo[];
   folders: LibraryFolder[];
   /**
    * Everything in the library, plus every item that a favorite, playlist or history entry refers to.
@@ -92,7 +102,7 @@ export type CreateResult = { ok: true; id: number } | { ok: false; message: stri
 
 /**
  * What the page can ask the app to do. Every change is followed by a new state through onStateChanged.
- * Pictures are at `thumb/<item id>?v=<item size>`, relative to the page. Items without one answer 404.
+ * Pictures are at `thumb/<profile id>/<item id>?v=<item size>`, relative to the page. Items without one answer 404.
  */
 export interface AppApi {
   getState(): Promise<LibraryState>;
@@ -136,4 +146,11 @@ export interface AppApi {
   /** Goes back to finding VLC automatically. */
   resetPlayer(): Promise<ActionResult>;
   dismissNotice(): Promise<ActionResult>;
+
+  /** Makes a profile and opens it. */
+  createProfile(name: string): Promise<ActionResult>;
+  switchProfile(profileId: number): Promise<ActionResult>;
+  renameProfile(profileId: number, name: string): Promise<ActionResult>;
+  /** Permanently deletes the profile's library, settings, pictures and backups. The media files are not touched. */
+  deleteProfile(profileId: number): Promise<ActionResult>;
 }

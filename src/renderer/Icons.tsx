@@ -21,6 +21,7 @@ const PATHS = {
   open: 'm7 10 5 5 5-5',
   more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
   close: 'm6 6 12 12M18 6 6 18',
+  person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5',
   panel: 'M3.5 5h17v14h-17zM9.5 5v14',
 };
 export type IconName = keyof typeof PATHS;
