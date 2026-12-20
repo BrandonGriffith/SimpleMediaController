@@ -838,6 +838,7 @@ export class Library {
     const checked = checkName(name);
     checkIds(itemIds);
     return transaction(this.db, () => {
+      this.refuseTakenName(checked);
       const { id } = this.db
         .prepare('INSERT INTO playlists (name, created_at) VALUES (?, ?) RETURNING id')
         .get(checked, Date.now()) as { id: number };
@@ -849,8 +850,31 @@ export class Library {
   renamePlaylist(playlistId: number, name: string): void {
     const checked = checkName(name);
     this.changePlaylist(playlistId, () => {
+      this.refuseTakenName(checked, playlistId);
       this.db.prepare('UPDATE playlists SET name = ? WHERE id = ?').run(checked, playlistId);
     });
+  }
+
+  /**
+   * Two playlists with one name couldn't be told apart in "Add to playlist".
+   * Capitals and spaces at the ends don't make a name different. A playlist may keep its own name.
+   */
+  private refuseTakenName(name: string, playlistId?: number): void {
+    const others = this.db.prepare('SELECT id, name FROM playlists').all() as { id: number; name: string }[];
+    const same = (other: string) => other.trim().localeCompare(name, undefined, { sensitivity: 'accent' }) === 0;
+    const taken = others.find((other) => other.id !== playlistId && same(other.name));
+    if (taken) throw new Error(`There is already a playlist called “${taken.name}”. Please choose another name.`);
+  }
+
+  /** A playlist's name and its items in order, for saving it as a file. */
+  playlistContents(playlistId: number): { name: string; itemIds: number[] } {
+    checkIds([playlistId]);
+    const found = this.db.prepare('SELECT name FROM playlists WHERE id = ?').get(playlistId) as { name: string } | undefined;
+    if (!found) throw new Error('That playlist no longer exists.');
+    const rows = this.db
+      .prepare('SELECT item_id FROM playlist_items WHERE playlist_id = ? ORDER BY position')
+      .all(playlistId) as { item_id: number }[];
+    return { name: found.name, itemIds: rows.map((row) => row.item_id) };
   }
 
   /** Deletes only the list. The items in it stay. Answers what restorePlaylist needs to put it back. */

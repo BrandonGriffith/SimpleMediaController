@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { openWithArguments } from '../src/main/open-with.ts';
-import { buildPlaylist, playerArguments, playPlaylist, shuffled } from '../src/main/vlc.ts';
+import { buildPlaylist, playerArguments, playlistFileName, playPlaylist, shuffled } from '../src/main/vlc.ts';
 
 let folder: string;
 beforeEach(async () => {
@@ -23,6 +23,16 @@ test('keeps the order and survives unusual characters in names', () => {
   expect(lines[0]).toBe('#EXTM3U');
   const links = lines.filter((line) => !line.startsWith('#'));
   expect(links.map((link) => fileURLToPath(link))).toEqual(paths);
+});
+
+test('a playlist to keep has plain paths, and a file name Windows allows', () => {
+  const paths = ['D:\\Music\\Hero’s Journey #1 100%.mp3', 'C:\\日本語\\a b & c.mp4'];
+  expect(buildPlaylist(paths, true)).toBe(
+    '#EXTM3U\r\n#EXTINF:-1,Hero’s Journey #1 100%\r\nD:\\Music\\Hero’s Journey #1 100%.mp3\r\n#EXTINF:-1,a b & c\r\nC:\\日本語\\a b & c.mp4\r\n',
+  );
+  expect(playlistFileName('Road trip: 2026/27?')).toBe('Road trip_ 2026_27_.m3u8');
+  expect(playlistFileName('Ends with dots...')).toBe('Ends with dots.m3u8');
+  expect(playlistFileName('***'.replace(/\*/g, '.'))).toBe('Playlist.m3u8');
 });
 
 test('gives its options to VLC only', () => {

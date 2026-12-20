@@ -31,9 +31,25 @@ export function askForNewPlaylist({ showDialog, run, go, say }: AppContextValue,
 const deletePlaylist = (app: AppContextValue, playlist: Playlist) =>
   withUndo(app, window.media.deletePlaylist(playlist.id), `Deleted ${playlist.name}`, `Put back ${playlist.name}`);
 
+/** Other players can open the file, and it stays after the app's own list for the player is replaced. */
+async function saveAsFile({ run, say }: AppContextValue, playlist: Playlist) {
+  const saving = window.media.savePlaylistFile(playlist.id);
+  if (!(await run(saving))) return;
+  const result = await saving;
+  if (!result.ok || result.saved === null) return;
+  const left = result.left ? `. ${count(result.left, 'file')} that can’t be reached ${result.left === 1 ? 'was' : 'were'} left out` : '';
+  say(`Saved ${playlist.name} as a playlist file${left}`);
+}
+
 export function playlistMenu(app: AppContextValue, playlist: Playlist): MenuEntry[] {
   const { showDialog, run } = app;
+  const itemIds = playlist.entries.map((entry) => entry.itemId);
+  const empty = itemIds.length === 0;
   return [
+    { label: 'Play', disabled: empty, action: () => void run(window.media.playList(itemIds, false)) },
+    { label: 'Shuffle', disabled: empty, action: () => void run(window.media.playList(itemIds, true)) },
+    { label: 'Save as playlist file…', disabled: empty, action: () => void saveAsFile(app, playlist) },
+    null,
     {
       label: 'Rename…',
       action: () =>

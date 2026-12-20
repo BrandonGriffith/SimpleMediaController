@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { LibraryItem, LibraryState } from '../src/shared/types.ts';
 import {
   arrange, chosenIn, count, countIn, folderName, formatDay, formatDuration, formatSize, gapBeside, groupPlays, lineWith, linesOf, linkCandidates, matcher,
-  moveEntries, naturalSort, nextIndex, NOTHING, placesOf, playlistIn, readOptions, rowsIn, select, sortRows, type Row,
+  moveEntries, naturalSort, nextIndex, NOTHING, placesOf, playlistIn, readOptions, rowsIn, select, sortRows, type Row, totalLength,
 } from '../src/renderer/view.ts';
 
 const item = (id: number, more: Partial<LibraryItem> = {}): LibraryItem => ({
@@ -262,4 +262,12 @@ test('days are named by the calendar, not by hours passed', () => {
   expect(formatDay(new Date(2026, 1, 28, 23, 50).getTime(), now)).toBe('Yesterday');
   expect(formatDay(new Date(2026, 1, 27, 12).getTime(), now)).toContain('27');
   expect(formatDay(new Date(2025, 1, 27, 12).getTime(), now)).toContain('2025');
+});
+
+test('the total time is in hours and minutes, and unknown lengths count as nothing', () => {
+  expect(totalLength([])).toBe('');
+  expect(totalLength([{ duration: null }])).toBe('');
+  expect(totalLength([{ duration: 5 }, { duration: null }])).toBe('1 min');
+  expect(totalLength([{ duration: 1500 }, { duration: 1380 }])).toBe('48 min');
+  expect(totalLength([{ duration: 7 * 3600 + 12 * 60 }, { duration: Number.NaN }])).toBe('7 h 12 min');
 });

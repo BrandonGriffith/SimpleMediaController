@@ -393,6 +393,15 @@ export function count(number: number, one = 'item', many = `${one}s`): string {
   return `${number.toLocaleString()} ${number === 1 ? one : many}`;
 }
 
+/** How long the items take to play, such as "7 h 12 min". Lengths that aren't known count as nothing. */
+export function totalLength(items: readonly { duration: number | null }[]): string {
+  const seconds = items.reduce((sum, item) => sum + (item.duration !== null && Number.isFinite(item.duration) ? item.duration : 0), 0);
+  if (seconds <= 0) return '';
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours.toLocaleString()} h ${minutes % 60} min` : `${minutes} min`;
+}
+
 export function formatSize(bytes: number): string {
   if (bytes < 1024 ** 2) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;

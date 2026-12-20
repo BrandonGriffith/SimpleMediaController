@@ -9,7 +9,7 @@ import { SameAsDialog } from './SameAsDialog.tsx';
 import { SkippedDialog } from './SkippedDialog.tsx';
 import {
   arrange, chosenIn, count, formatDate, formatDay, formatTime, gapBeside, groupPlays, isAvailable, moveEntries, naturalSort, NOTHING, placesOf, playlistIn,
-  rowsIn, rowsOf, SORT_LABELS, sortGroup, sortKeys, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
+  rowsIn, rowsOf, SORT_LABELS, sortGroup, sortKeys, totalLength, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
 } from './view.ts';
 
 const EMPTY: Record<keyof typeof VIEW_TITLES | 'playlist', [title: string, hint: string]> = {
@@ -54,6 +54,8 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   const lines = useMemo(() => (byDay && !searching ? groupPlays(shown, openLists) : shown), [byDay, searching, shown, openLists]);
   // Only what is on screen counts as selected, so nothing out of sight is changed by accident.
   const chosen = useMemo(() => chosenIn(lines, selection.keys), [lines, selection.keys]);
+  const shownLength = useMemo(() => totalLength(shown.map((row) => row.item)), [shown]);
+  const chosenLength = useMemo(() => totalLength(chosen.map((row) => row.item)), [chosen]);
 
   const headingOf = useMemo(() => {
     const now = Date.now();
@@ -77,6 +79,18 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // F5 looks for new and removed files, as it refreshes a folder in File Explorer.
+  const canCheck = !state.scanning && state.folders.length > 0;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'F5' || event.repeat || document.querySelector('dialog[open], .menu')) return;
+      event.preventDefault();
+      if (canCheck) void run(window.media.rescan());
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canCheck, run]);
 
   const changeSort = (next: Sort) => onOptions({ ...options, sorts: { ...options.sorts, [group]: next } });
 
@@ -327,7 +341,8 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
         <div className="info">
           <span role="status" className="amount">
             {searching ? `${shown.length.toLocaleString()} of ${count(rows.length)}` : count(shown.length)}
-            {chosen.length > 0 && `, ${chosen.length.toLocaleString()} selected`}
+            {shownLength && `, ${shownLength}`}
+            {chosen.length > 0 && `; ${chosen.length.toLocaleString()} selected${chosenLength && `, ${chosenLength}`}`}
           </span>
           {unavailable > 0 && (
             <>

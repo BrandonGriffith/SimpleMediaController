@@ -109,7 +109,8 @@ export function Sidebar({ view }: { view: ViewId }) {
               <button
                 className="plain"
                 aria-label="Check for changes"
-                title="Check for changes"
+                aria-keyshortcuts="F5"
+                title="Check for changes (F5)"
                 disabled={state.scanning || state.folders.length === 0}
                 onClick={() => run(window.media.rescan())}
               >
