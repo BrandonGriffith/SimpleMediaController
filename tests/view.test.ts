@@ -10,7 +10,7 @@ const item = (id: number, more: Partial<LibraryItem> = {}): LibraryItem => ({
   favorite: false, availability: 'available', addedAt: id, ...more,
 });
 const library = (more: Partial<LibraryState> = {}): LibraryState => ({
-  folders: [], items: [], playlists: [], history: [], scanning: false, notice: null, unsupported: { count: 0, paths: [] },
+  folders: [], items: [], playlists: [], history: [], scanning: false, notice: null, unsupported: { count: 0, paths: [] }, unreadable: { count: 0, paths: [] },
   settings: { hideUnavailable: false, theme: 'dark', playerPath: null }, ...more,
 });
 const rows = (...items: LibraryItem[]): Row[] => items.map((each) => ({ key: each.id, item: each }));
@@ -33,7 +33,7 @@ describe('what each view shows', () => {
 
   test('gone items are only in favorites, playlists and history', () => {
     expect(ids(rowsIn(state, 'all'))).toEqual([1, 2]);
-    expect(ids(rowsIn(state, 'recent'))).toEqual([1, 2]);
+    expect(ids(rowsIn(state, 'recent', 100))).toEqual([1, 2]);
     expect(ids(rowsIn(state, 'music'))).toEqual([1]);
     expect(ids(rowsIn(state, 'videos'))).toEqual([2]);
     expect(ids(rowsIn(state, 'favorites'))).toEqual([1, 3]);
@@ -119,6 +119,13 @@ describe('sorting', () => {
     const by = (id: number, artist: string, album: string, fileName: string) => item(id, { artist, album, fileName });
     const list = rows(by(1, 'B', 'Y', '10 a.mp3'), by(2, 'B', 'Y', '2 z.mp3'), by(3, 'B', 'X', '1.mp3'), by(4, 'A', 'Z', '1.mp3'));
     expect(ids(sortRows(list, { key: 'artist', descending: false }))).toEqual([4, 3, 2, 1]);
+  });
+  test('recently added only goes back 30 days', () => {
+    const day = 24 * 60 * 60 * 1000;
+    const now = 100 * day;
+    const added = library({ items: [item(1, { addedAt: now - 31 * day }), item(2, { addedAt: now - 29 * day }), item(3, { addedAt: now })] });
+    expect(ids(rowsIn(added, 'recent', now))).toEqual([2, 3]);
+    expect(ids(rowsIn(added, 'all', now))).toEqual([1, 2, 3]);
   });
   test('recently added starts with the newest', () => {
     expect(ids(sortRows(rows(item(1), item(3), item(2)), naturalSort('added')))).toEqual([3, 2, 1]);

@@ -51,8 +51,8 @@ export interface HistoryEntry {
   openedAt: number;
 }
 
-/** Media files in the folders that the app doesn't list. */
-export interface UnsupportedFiles {
+/** Files in the folders that the app doesn't list. */
+export interface FileList {
   count: number;
   /** Full paths, but only the first ones if there are very many. */
   paths: string[];
@@ -77,7 +77,10 @@ export interface LibraryState {
   playlists: Playlist[];
   /** Newest first. */
   history: HistoryEntry[];
-  unsupported: UnsupportedFiles;
+  /** Media of a kind the app doesn't list. */
+  unsupported: FileList;
+  /** Files and folders that Windows didn't let the app read. */
+  unreadable: FileList;
   settings: Settings;
   scanning: boolean;
   /** Something the user should know, such as a restored backup. */

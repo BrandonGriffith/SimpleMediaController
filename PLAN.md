@@ -48,7 +48,7 @@ Forgetting an item for good is always a separate, deliberate action with a confi
 - Play a whole playlist: the app hands the list to your player as a standard playlist file (M3U), in order or shuffled
 - Favorites
 - Playlists: create, rename, reorder by dragging, delete
-- History of what you opened or sent to the player and when, and "Recently added"
+- History of what you opened or sent to the player and when, and "Recently added" (the last 30 days)
 - Remembering everything in the table above
 
 **Later, in rough order of value**

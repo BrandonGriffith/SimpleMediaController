@@ -1,3 +1,4 @@
+import { access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -51,6 +52,7 @@ function currentState(): LibraryState {
     playlists: library.playlists(),
     history: library.history(),
     unsupported: library.unsupported(),
+    unreadable: library.unreadable(),
     settings: {
       hideUnavailable: library.getSetting('hideUnavailable') === 'yes',
       theme: currentTheme(),
@@ -184,7 +186,13 @@ handle('open-item', (itemId: number) =>
     announce();
   }),
 );
-handle('open-with', (itemId: number) => withCopy(itemId, openWith));
+handle('open-with', (itemId: number) =>
+  withCopy(itemId, async (file) => {
+    await openWith(file);
+    library.recordOpened(itemId);
+    announce();
+  }),
+);
 handle('show-in-folder', (itemId: number) => withCopy(itemId, (file) => shell.showItemInFolder(file)));
 
 handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionResult> => {
@@ -196,7 +204,12 @@ handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionR
   const queue = shuffle ? shuffled(found) : found;
   if (queue.length === 0) return failed('None of those files can be reached right now.');
   // Automated checks name a harmless program, so no player opens.
-  const player = (testData && process.env.SMC_TEST_PLAYER) || library.getSetting('playerPath') || (await findVlc());
+  const chosen = library.getSetting('playerPath');
+  if (chosen && !(await access(chosen).then(() => true, () => false))) {
+    const name = path.win32.basename(chosen);
+    return failed(`The player you chose, ${name}, is no longer on this PC. In Settings, choose another or go back to VLC.`);
+  }
+  const player = (testData && process.env.SMC_TEST_PLAYER) || chosen || (await findVlc());
   if (!player) return failed('VLC was not found on this PC. You can choose another player in Settings.');
   try {
     await playPlaylist(player, queue.map(({ file }) => file));
@@ -387,6 +400,7 @@ if (!app.requestSingleInstanceLock()) {
       notice = opened.notice;
       library = new Library(db);
       library.onProgress = announceSoon;
+      library.onForgotten = (ids) => void thumbnails.forget(ids);
       nativeTheme.themeSource = currentTheme();
       app.on('will-quit', () => {
         closing = true;

@@ -248,6 +248,8 @@ async function checkSmallLibrary() {
   const saved = JSON.parse(settings.prepare("SELECT value FROM settings WHERE key = 'window'").get()?.value ?? 'null');
   check('closing saves the window’s place', [saved?.width, saved?.height, saved?.x, saved?.y].join() === place, { saved, place });
   settings.prepare("UPDATE settings SET value = ? WHERE key = 'window'").run(JSON.stringify(PLACE));
+  // A player that was chosen once and then uninstalled
+  settings.prepare("INSERT INTO settings VALUES ('playerPath', ?)").run(path.join(base, 'gone', 'player.exe'));
   settings.close();
 }
 
@@ -260,6 +262,9 @@ async function checkAfterRestart() {
   check('the window opens where it was', now === [PLACE.width, PLACE.height, PLACE.x, PLACE.y].join(), now);
   await app.until(async () => !(await app.state()).scanning);
   check('the playlist is still there', (await app.state()).playlists[0]?.entries.length === 4);
+  const tried = await app.run(`window.media.playList([${(await app.state()).playlists[0].entries.map((entry) => entry.itemId)}], false)`);
+  check('a player that is gone is named plainly', !tried.ok && tried.message.includes('player.exe, is no longer on this PC'), tried);
+  await app.run('window.media.resetPlayer()');
 
   // Removing a folder while it is being read
   await app.run('void window.media.addFolder().then((result) => (window.added = result))');

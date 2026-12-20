@@ -11,7 +11,7 @@ import type {
   Playlist,
   PlaylistEntry,
   PlaylistPlace,
-  UnsupportedFiles,
+  FileList,
 } from '../shared/types.ts';
 import { transaction } from './database.ts';
 import { readDetails, type Details } from './details.ts';
@@ -66,7 +66,7 @@ const LONGEST_RETRY_MS = 15_000;
 const HISTORY_SHOWN = 500;
 /** Keeps the history from slowing everything down when long lists are played often. */
 const HISTORY_ROWS = 20_000;
-const UNSUPPORTED_SHOWN = 200;
+const LISTED_PATHS = 200;
 const LONGEST_NAME = 200;
 
 /** For each item: 1 if a copy can be opened now, 0 if its only copies are offline. Items that are gone have no row. */
@@ -113,8 +113,11 @@ export class Library {
   private readonly unsettled = new Map<number, { tries: number; timer: NodeJS.Timeout }>();
   /** Items whose file now has other contents. */
   private readonly replaced = new Set<number>();
+  /** Called with items that were removed because nothing needed them any more. */
+  onForgotten: ((itemIds: number[]) => void) | null = null;
   /** Per folder, as of its last scan. */
   private readonly unsupportedIn = new Map<number, string[]>();
+  private readonly unreadableIn = new Map<number, string[]>();
 
   constructor(
     private readonly db: DatabaseSync,
@@ -291,6 +294,7 @@ export class Library {
       if (signal.aborted) return;
     }
 
+    this.unreadableIn.set(folderId, [...new Set(found.unreadable)]);
     // Last, so a file that only moved within the folder is never shown as gone.
     const unreadable = [...found.unreadable, ...unsettled].map((name) => name.toLowerCase());
     transaction(this.db, () => {
@@ -340,8 +344,9 @@ export class Library {
          AND NOT EXISTS (SELECT 1 FROM playlist_items WHERE item_id = items.id)
          AND NOT EXISTS (SELECT 1 FROM history WHERE item_id = items.id)`,
     );
-    for (const id of this.replaced) forget.run(id);
+    const forgotten = [...this.replaced].filter((id) => forget.run(id).changes > 0);
     this.replaced.clear();
+    if (forgotten.length > 0) this.onForgotten?.(forgotten);
   }
 
   /** Scans again soon if files were still changing, less and less often while they keep changing. */
@@ -430,12 +435,22 @@ export class Library {
     return rows.map((row) => ({ id: row.id, path: row.path, online: row.online === 1 }));
   }
 
-  unsupported(): UnsupportedFiles {
+  unsupported(): FileList {
+    return this.listed(this.unsupportedIn);
+  }
+
+  /** Files and folders that couldn't be read at the last scan. */
+  unreadable(): FileList {
+    return this.listed(this.unreadableIn);
+  }
+
+  /** Only for folders that are in the library and can be reached now. */
+  private listed(byFolder: Map<number, string[]>): FileList {
     const paths = this.folders()
       .filter((folder) => folder.online)
-      .flatMap((folder) => (this.unsupportedIn.get(folder.id) ?? []).map((name) => path.join(folder.path, name)));
+      .flatMap((folder) => (byFolder.get(folder.id) ?? []).map((name) => path.join(folder.path, name)));
     const all = [...new Set(paths)].sort(this.order.compare);
-    return { count: all.length, paths: all.slice(0, UNSUPPORTED_SHOWN) };
+    return { count: all.length, paths: all.slice(0, LISTED_PATHS) };
   }
 
   /** Everything in the library, plus whatever favorites, playlists and the history shown refer to. */
