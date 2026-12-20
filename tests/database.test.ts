@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { backUp, backupFile, backupsIn, openDatabase, restoreBackup, transaction } from '../src/main/database.ts';
+import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy, transaction } from '../src/main/database.ts';
 
 let base: string;
 let file: string;
@@ -58,6 +58,31 @@ test('a chosen backup replaces the library, and only a good one', async () => {
   expect(() => restoreBackup(file, backupFile(backups, '2026-03-02'))).toThrow('can’t be used');
   expect(folders(start().db)).toEqual(['2026-03-01']);
   expect(existsSync(`${file}.restoring`)).toBe(false);
+});
+
+test('whether a day’s backup was saved', () => {
+  const { db } = start();
+  addFolder(db, 'one');
+  const day = new Date('2026-04-02T09:00:00');
+  expect(hasBackupOf(backups, day)).toBe(false);
+  backUp(db, backups, day);
+  expect(hasBackupOf(backups, day)).toBe(true);
+  expect(hasBackupOf(backups, new Date('2026-04-03T09:00:00'))).toBe(false);
+});
+
+test('a saved copy can be put back, which undoes a restore', () => {
+  const { db } = start();
+  addFolder(db, 'before');
+  backUp(db, backups, new Date('2026-04-01T12:00:00'));
+  addFolder(db, 'after');
+  const copy = path.join(path.dirname(file), 'library before restore.db');
+  saveCopy(db, copy);
+  db.close();
+  restoreBackup(file, backupFile(backups, '2026-04-01'));
+  expect(folders(start().db)).toEqual(['before']);
+  for (const each of open) if (each.isOpen) each.close();
+  restoreBackup(file, copy);
+  expect(folders(start().db)).toEqual(['before', 'after']);
 });
 
 test('a restored backup carries on numbering items from the library, and names the items it dropped', () => {

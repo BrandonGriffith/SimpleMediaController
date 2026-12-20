@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { StateUpdate } from '../shared/state-update.ts';
 import type { AppApi } from '../shared/types.ts';
 
@@ -6,6 +6,9 @@ const api: AppApi = {
   getState: () => ipcRenderer.invoke('get-state'),
   addFolder: () => ipcRenderer.invoke('add-folder'),
   removeFolder: (folderId) => ipcRenderer.invoke('remove-folder', folderId),
+  // A file made up by the page has no path, so only what was really dropped can be added.
+  addDroppedFolders: (files) =>
+    ipcRenderer.invoke('add-folders', Array.from(files, (file) => webUtils.getPathForFile(file)).filter(Boolean)),
   rescan: () => ipcRenderer.invoke('rescan'),
   openItem: (itemId) => ipcRenderer.invoke('open-item', itemId),
   openWith: (itemId) => ipcRenderer.invoke('open-with', itemId),

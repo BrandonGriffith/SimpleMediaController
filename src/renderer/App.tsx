@@ -95,6 +95,7 @@ function ProfileView({ state, profileId }: { state: LibraryState; profileId: num
   );
   const { app, overlays } = useShell(state, go);
   const { run, problem, dismissProblem } = app;
+  const dropping = useFolderDrop(run);
 
   // The playlist on screen may just have been deleted.
   const view = chosenView.startsWith('playlist:') && !playlistIn(state, chosenView) ? 'all' : chosenView;
@@ -111,9 +112,53 @@ function ProfileView({ state, profileId }: { state: LibraryState; profileId: num
           <LibraryView key={view} view={view} options={options} onOptions={changeOptions} />
         </main>
       </div>
+      {dropping && (
+        <div className="drop-here" aria-hidden="true">
+          <p>Drop folders here to add them</p>
+        </div>
+      )}
       {overlays}
     </AppContext>
   );
+}
+
+/** Folders dragged from File Explorer onto the window are added. Answers whether something is being dragged over it. */
+function useFolderDrop(run: (action: Promise<ActionResult>) => Promise<boolean>): boolean {
+  const [dropping, setDropping] = useState(false);
+  useEffect(() => {
+    // Moving over the page's own parts fires leave and enter in turn, so they are counted.
+    let inside = 0;
+    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+    const enter = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      inside += 1;
+      setDropping(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      inside = Math.max(0, inside - 1);
+      if (inside === 0) setDropping(false);
+    };
+    const over = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer!.dropEffect = 'copy';
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      inside = 0;
+      setDropping(false);
+      const files = [...event.dataTransfer!.files];
+      if (files.length > 0) void run(window.media.addDroppedFolders(files));
+    };
+    const listeners = { dragenter: enter, dragleave: leave, dragover: over, drop } as const;
+    for (const [name, listener] of Object.entries(listeners)) window.addEventListener(name, listener as EventListener);
+    return () => {
+      for (const [name, listener] of Object.entries(listeners)) window.removeEventListener(name, listener as EventListener);
+    };
+  }, [run]);
+  return dropping;
 }
 
 /** Messages, menus and dialogs, for the start screen as much as for a profile. */

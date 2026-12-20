@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { LibraryFolder } from '../shared/types.ts';
 import { useApp } from './app-context.ts';
-import { Confirm } from './Dialog.tsx';
 import { Icon, type IconName } from './Icons.tsx';
+import { withUndo } from './undo.ts';
 import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
 import { profileMenu } from './profiles.tsx';
 import { SettingsDialog } from './SettingsDialog.tsx';
@@ -43,18 +43,11 @@ export function Sidebar({ view }: { view: ViewId }) {
     </button>
   );
 
-  const askToRemove = (folder: LibraryFolder) =>
-    showDialog(
-      <Confirm
-        title={`Remove “${folderName(folder.path)}” from the library?`}
-        confirm="Remove folder"
-        onConfirm={() => run(window.media.removeFolder(folder.id))}
-      >
-        <p className="path">{folder.path}</p>
-        <p>The folder and its files stay on your PC. They just won’t show in the library.</p>
-        <p>Your favorites, playlists and history are remembered, and work again if you add the folder back.</p>
-      </Confirm>,
-    );
+  // No question first: the folder and its files stay on the PC, and the message has an Undo button.
+  const remove = (folder: LibraryFolder) => {
+    const name = folderName(folder.path);
+    void withUndo(app, window.media.removeFolder(folder.id), `Removed ${name} from the library`, `Put back ${name}`);
+  };
 
   return (
     <div className={open ? 'sidebar open' : 'sidebar'}>
@@ -140,7 +133,7 @@ export function Sidebar({ view }: { view: ViewId }) {
                     className="plain"
                     aria-label={`Remove folder ${folder.path}`}
                     title="Remove folder"
-                    onClick={() => askToRemove(folder)}
+                    onClick={() => remove(folder)}
                   >
                     <Icon name="close" />
                   </button>

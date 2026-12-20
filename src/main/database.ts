@@ -240,16 +240,26 @@ export function openDatabase(file: string, backupFolder: string): OpenedDatabase
 }
 
 /** One backup per day; today's is replaced. An empty library never replaces anything. */
-export function backUp(db: DatabaseSync, backupFolder: string, now = new Date()): boolean {
-  const { count } = db.prepare('SELECT count(*) AS count FROM folders').get() as { count: number };
-  if (count === 0) return false;
-  mkdirSync(backupFolder, { recursive: true });
-  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-  const target = path.join(backupFolder, `library ${day}.db`);
+/** The day as a backup's name has it. */
+export const dayOf = (now: Date) =>
+  [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+
+/** Whether that day's backup was saved. */
+export const hasBackupOf = (backupFolder: string, now = new Date()) => existsSync(path.join(backupFolder, `library ${dayOf(now)}.db`));
+
+/** A copy of the library as it is now, which never leaves a half-written file in its place. */
+export function saveCopy(db: DatabaseSync, target: string): void {
+  mkdirSync(path.dirname(target), { recursive: true });
   const partial = `${target}.partial`;
   rmSync(partial, { force: true });
   db.prepare('VACUUM INTO ?').run(partial);
   renameSync(partial, target);
+}
+
+export function backUp(db: DatabaseSync, backupFolder: string, now = new Date()): boolean {
+  const { count } = db.prepare('SELECT count(*) AS count FROM folders').get() as { count: number };
+  if (count === 0) return false;
+  saveCopy(db, path.join(backupFolder, `library ${dayOf(now)}.db`));
   for (const old of listBackups(backupFolder).slice(KEEP_BACKUPS)) rmSync(path.join(backupFolder, old));
   return true;
 }

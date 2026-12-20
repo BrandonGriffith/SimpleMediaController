@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { useApp } from './app-context.ts';
 import { Confirm } from './Dialog.tsx';
 import { Icon } from './Icons.tsx';
+import { withUndo } from './undo.ts';
 import { MediaList } from './MediaList.tsx';
 import type { MenuEntry } from './Menu.tsx';
 import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
@@ -93,19 +94,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     setStarting(false);
   }
 
-  async function clearHistory() {
-    let token = 0;
-    const cleared = await run(
-      window.media.clearHistory().then((result) => {
-        if (result.ok) token = result.undo;
-        return result;
-      }),
-    );
-    if (!cleared) return;
-    say('Cleared the history', async () => {
-      if (await run(window.media.undo(token))) say('Put the history back');
-    });
-  }
+  const clearHistory = () => withUndo(app, window.media.clearHistory(), 'Cleared the history', 'Put the history back');
 
   function toggleList(row: Row) {
     const next = new Set(openLists);
@@ -218,7 +207,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
         <div className="empty welcome">
           <Icon name="folder" />
           <h2>Welcome! Where are your music and videos?</h2>
-          <p>Choose a folder, and everything in it shows up here. Your files stay where they are and are never changed.</p>
+          <p>Choose a folder, or drag one here from File Explorer, and everything in it shows up here. Your files stay where they are and are never changed.</p>
           <button className="primary" onClick={() => run(window.media.addFolder())}>Add folder</button>
         </div>
       );

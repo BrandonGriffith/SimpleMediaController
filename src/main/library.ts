@@ -178,6 +178,16 @@ export class Library {
     this.inOrder(async () => hide()).catch(() => {});
   }
 
+  /** Shows a removed folder again, and looks through it. */
+  restoreFolder(folderId: number): Promise<void> {
+    checkIds([folderId]);
+    return this.inOrder(async () => {
+      const { changes } = this.db.prepare('UPDATE folders SET active = 1 WHERE id = ?').run(folderId);
+      if (changes === 0) throw new Error('That folder is no longer in the library.');
+      await this.scan(folderId);
+    });
+  }
+
   private activeFolders(): number[] {
     const rows = this.db.prepare('SELECT id FROM folders WHERE active = 1').all() as { id: number }[];
     return rows.map((row) => row.id);
@@ -482,19 +492,26 @@ export class Library {
     return { count: all.length, paths: all.slice(0, LISTED_PATHS) };
   }
 
-  /** Everything in the library, plus whatever favorites, playlists and the history shown refer to. */
-  items(): LibraryItem[] {
+  /**
+   * Everything in the library, plus whatever favorites, playlists and the history shown refer to.
+   * Given item numbers, only those of them that belong in the list.
+   */
+  items(only?: number[]): LibraryItem[] {
+    if (only) checkIds(only);
+    const shown = JSON.stringify([...new Set(this.history().flatMap((entry) => entry.itemIds))]);
     const rows = this.db
       .prepare(
-        `WITH reachable AS (${REACHABLE} GROUP BY l.item_id)
-         SELECT items.*, reachable.online FROM items LEFT JOIN reachable ON reachable.item_id = items.id
-         WHERE reachable.online IS NOT NULL OR favorite = 1
-           OR items.id IN (SELECT item_id FROM playlist_items)
-           OR items.id IN (SELECT value FROM json_each(?))`,
+        `SELECT * FROM (
+           SELECT items.*, (SELECT max(f.online) FROM locations l JOIN folders f ON f.id = l.folder_id
+                            WHERE l.item_id = items.id AND l.present = 1 AND f.active = 1) AS online
+           FROM items ${only ? 'WHERE items.id IN (SELECT value FROM json_each(?))' : ''}
+         ) AS shown
+         WHERE shown.online IS NOT NULL OR shown.favorite = 1
+           OR EXISTS (SELECT 1 FROM playlist_items p WHERE p.item_id = shown.id)
+           OR shown.id IN (SELECT value FROM json_each(?))`,
       )
-      .all(JSON.stringify([...new Set(this.history().flatMap((entry) => entry.itemIds))])) as unknown as ItemRow[];
-    return rows
-      .map(({ id, kind, title, artist, album, duration, size, ...row }) => ({
+      .all(...(only ? [JSON.stringify(only), shown] : [shown])) as unknown as ItemRow[];
+    return this.sorted(rows.map(({ id, kind, title, artist, album, duration, size, ...row }) => ({
         id,
         kind,
         title,
@@ -506,8 +523,21 @@ export class Library {
         favorite: row.favorite === 1,
         availability: availabilityOf(row.online),
         addedAt: row.added_at,
-      }))
-      .sort((a, b) => this.order.compare(a.title, b.title) || a.id - b.id);
+      })));
+  }
+
+  /**
+   * The list from items(), with the given items read again. Reading all of a big library takes a while,
+   * so a change that touched a few items only reads those.
+   */
+  itemsUpdated(previous: readonly LibraryItem[], changed: number[]): LibraryItem[] {
+    if (changed.length === 0) return [...previous];
+    const again = new Set(changed);
+    return this.sorted([...previous.filter((item) => !again.has(item.id)), ...this.items([...again])]);
+  }
+
+  private sorted(items: LibraryItem[]): LibraryItem[] {
+    return items.sort((a, b) => this.order.compare(a.title, b.title) || a.id - b.id);
   }
 
   /** The item's kind and whether it can be opened. Refuses one that doesn't exist. */

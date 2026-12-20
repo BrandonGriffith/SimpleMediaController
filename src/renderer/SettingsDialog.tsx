@@ -77,7 +77,7 @@ export function SettingsDialog() {
         <div className="buttons">
           <button type="button" onClick={() => showDialog(<RestoreDialog />)}>Restore a backup…</button>
         </div>
-        <p className="hint">Use one to undo a mistake, such as a deleted playlist.</p>
+        <p className="hint">Use one to go back to how this profile was on an earlier day.</p>
       </section>
 
       <section>

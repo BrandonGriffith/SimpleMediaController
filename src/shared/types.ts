@@ -122,7 +122,9 @@ export interface AppApi {
 
   /** Shows the Windows folder picker. Cancelling it is not an error. */
   addFolder(): Promise<ActionResult>;
-  removeFolder(folderId: number): Promise<ActionResult>;
+  removeFolder(folderId: number): Promise<UndoResult>;
+  /** Folders dragged onto the window from File Explorer. */
+  addDroppedFolders(files: File[]): Promise<ActionResult>;
   rescan(): Promise<ActionResult>;
 
   openItem(itemId: number): Promise<ActionResult>;
@@ -170,5 +172,6 @@ export interface AppApi {
   /** The open profile's backups, newest first. */
   listBackups(): Promise<BackupInfo[]>;
   /** Replaces the open profile's library with its backup from that day. */
-  restoreBackup(date: string): Promise<ActionResult>;
+  /** Can be undone, unless the profile could not be opened again afterwards. */
+  restoreBackup(date: string): Promise<UndoResult | ActionResult>;
 }
