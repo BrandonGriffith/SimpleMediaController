@@ -1,0 +1,370 @@
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useApp } from './app-context.ts';
+import { Confirm } from './Dialog.tsx';
+import { Icon } from './Icons.tsx';
+import { MediaList } from './MediaList.tsx';
+import type { MenuEntry } from './Menu.tsx';
+import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
+import { SameAsDialog } from './SameAsDialog.tsx';
+import {
+  arrange, count, formatDate, formatDay, formatTime, gapBeside, isAvailable, moveEntries, naturalSort, NOTHING, playlistIn, rowsIn,
+  SORT_LABELS, sortGroup, sortKeys, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
+} from './view.ts';
+
+const EMPTY: Record<keyof typeof VIEW_TITLES | 'playlist', [title: string, hint: string]> = {
+  all: ['Nothing here yet', 'No music or videos were found in your folders.'],
+  music: ['No music yet', 'Music in your folders shows up here.'],
+  videos: ['No videos yet', 'Videos in your folders show up here.'],
+  favorites: ['No favorites yet', 'Click the star beside a song or video to keep it here.'],
+  recent: ['Nothing here yet', 'The newest music and videos in your folders show up here.'],
+  history: ['Nothing opened yet', 'Songs and videos you open from this app are listed here.'],
+  playlist: ['This playlist is empty', 'Right-click a song or video and choose Add to playlist.'],
+};
+
+interface LibraryViewProps {
+  view: ViewId;
+  options: Options;
+  onOptions: (options: Options) => void;
+}
+
+export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
+  const app = useApp();
+  const { state, run, say, showMenu, showDialog } = app;
+  const [search, setSearch] = useState('');
+  const words = useDeferredValue(search);
+  const [selection, setSelection] = useState(NOTHING);
+  const searchBox = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+
+  const playlist = playlistIn(state, view);
+  const group = sortGroup(view);
+  const sort = options.sorts[group];
+  const hide = state.settings.hideUnavailable;
+  const title = playlist?.name ?? VIEW_TITLES[view as keyof typeof VIEW_TITLES];
+
+  const rows = useMemo(() => rowsIn(state, view), [state, view]);
+  const { shown, unavailable } = useMemo(() => arrange(rows, words, sort, hide), [rows, words, sort, hide]);
+  const wide = useMemo(() => rows.length > 0 && rows.every((row) => row.item.kind === 'video'), [rows]);
+  // Only what is on screen counts as selected, so nothing out of sight is changed by accident.
+  const chosen = useMemo(() => shown.filter((row) => selection.keys.has(row.key)), [shown, selection.keys]);
+
+  const byDay = view === 'history' && sort.key === 'opened';
+  const headingOf = useMemo(() => {
+    const now = Date.now();
+    return byDay ? (row: Row) => formatDay(row.openedAt!, now) : undefined;
+  }, [byDay, shown]);
+  const whenOf = useCallback(
+    (row: Row) => {
+      if (row.openedAt !== undefined) return byDay ? formatTime(row.openedAt) : `${formatDate(row.openedAt)}, ${formatTime(row.openedAt)}`;
+      return view === 'recent' || sort.key === 'added' ? formatDate(row.item.addedAt) : '';
+    },
+    [byDay, view, sort.key],
+  );
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.key.toLowerCase() !== 'f' || document.querySelector('dialog[open], .menu')) return;
+      event.preventDefault();
+      searchBox.current?.select();
+      searchBox.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const changeSort = (next: Sort) => onOptions({ ...options, sorts: { ...options.sorts, [group]: next } });
+
+  const toPlay = useMemo(() => {
+    const ids = (chosen.length ? chosen : shown).filter(isAvailable).map((row) => row.item.id);
+    // In history the same song may be listed many times, but nobody wants to hear it that often.
+    return view === 'history' ? [...new Set(ids)] : ids;
+  }, [chosen, shown, view]);
+  const play = (shuffle: boolean) => run(window.media.playList(toPlay, shuffle));
+
+  const itemIds = (from: Row[]) => [...new Set(from.map((row) => row.item.id))];
+  const favorite = (targets: Row[], value: boolean) => run(window.media.setFavorite(itemIds(targets), value));
+
+  async function addTo(playlistId: number, name: string, targets: Row[]) {
+    const ids = itemIds(targets);
+    if (await run(window.media.addToPlaylist(playlistId, ids))) say(`Added ${count(ids.length)} to ${name}`);
+  }
+  const addMenu = (targets: Row[]): MenuEntry[] => [
+    { label: 'New playlist…', action: () => askForNewPlaylist(app, itemIds(targets)) },
+    ...(state.playlists.length ? [null] : []),
+    ...state.playlists.map(({ id, name }) => ({ label: name, action: () => void addTo(id, name, targets) })),
+  ];
+
+  const entryIds = playlist?.entries.map((entry) => entry.id) ?? [];
+  const canMove = playlist !== undefined && sort.key === 'order' && search.trim() === '';
+  function move(moving: ReadonlySet<number>, gap: number) {
+    if (!playlist) return;
+    const order = moveEntries(entryIds, shown.map((row) => row.key), moving, gap);
+    if (order.some((id, at) => id !== entryIds[at])) void run(window.media.reorderPlaylist(playlist.id, order));
+  }
+  function step(targets: Row[], by: -1 | 1) {
+    const moving = new Set(targets.map((row) => row.key));
+    if (moving.size) move(moving, gapBeside(shown.map((row) => row.key), moving, by));
+  }
+  function remove(targets: Row[]) {
+    if (playlist && targets.length) void run(window.media.removeFromPlaylist(playlist.id, targets.map((row) => row.key)));
+  }
+
+  function askToForget(targets: Row[]) {
+    const ids = itemIds(targets);
+    const what = ids.length === 1 ? `“${targets[0]!.item.title}”` : count(ids.length);
+    showDialog(
+      <Confirm title={`Forget ${what} for good?`} confirm="Forget for good" onConfirm={() => run(window.media.forgetItems(ids))}>
+        <p>
+          {ids.length === 1 ? 'Its' : 'Their'} favorites, playlist places and history will be lost. This can’t be undone.
+        </p>
+        <p>If the media file still exists somewhere, it isn’t touched.</p>
+      </Confirm>,
+    );
+  }
+
+  function openMenu(row: Row, x: number, y: number) {
+    const targets = selection.keys.has(row.key) ? chosen : [row];
+    const { item } = row;
+    const single = targets.length === 1;
+    const open = item.availability === 'available';
+    const allFavorites = targets.every((each) => each.item.favorite);
+    const entries: MenuEntry[] = [];
+    if (single) {
+      entries.push(
+        { label: 'Open', shortcut: 'Enter', disabled: !open, action: () => run(window.media.openItem(item.id)) },
+        { label: 'Open with…', disabled: !open, action: () => run(window.media.openWith(item.id)) },
+        { label: 'Show in folder', disabled: !open, action: () => run(window.media.showInFolder(item.id)) },
+        null,
+      );
+    }
+    entries.push(
+      { label: allFavorites ? 'Unfavorite' : 'Favorite', shortcut: 'F', action: () => favorite(targets, !allFavorites) },
+      { label: 'Add to playlist', items: addMenu(targets) },
+    );
+    if (playlist) {
+      entries.push(
+        null,
+        { label: 'Move up', shortcut: 'Alt+Up', disabled: !canMove, action: () => step(targets, -1) },
+        { label: 'Move down', shortcut: 'Alt+Down', disabled: !canMove, action: () => step(targets, 1) },
+        { label: 'Remove from playlist', shortcut: 'Delete', action: () => remove(targets) },
+      );
+    }
+    const canLink = single && !open;
+    const canForget = targets.every((each) => each.item.availability === 'gone');
+    if (canLink || canForget) entries.push(null);
+    if (canLink) entries.push({ label: 'This is the same as…', action: () => showDialog(<SameAsDialog item={item} />) });
+    if (canForget) entries.push({ label: 'Forget for good…', danger: true, action: () => askToForget(targets) });
+    showMenu({ label: single ? item.title : `${targets.length} selected`, entries, x, y });
+  }
+
+  const below = (element: HTMLElement) => {
+    const box = element.getBoundingClientRect();
+    return { x: box.left, y: box.bottom + 4 };
+  };
+  const hiddenNow = hide && unavailable > 0;
+  const playWord = chosen.length ? 'selected' : 'all';
+  const firstRun = state.folders.length === 0 && rows.length === 0 && group !== 'history' && group !== 'playlist' && view !== 'favorites';
+
+  function emptyState() {
+    if (firstRun) {
+      return (
+        <div className="empty welcome">
+          <Icon name="folder" />
+          <h2>Welcome! Where are your music and videos?</h2>
+          <p>Choose a folder, and everything in it shows up here. Your files stay where they are and are never changed.</p>
+          <button className="primary" onClick={() => run(window.media.addFolder())}>Add folder</button>
+        </div>
+      );
+    }
+    const [heading, hint] =
+      hiddenNow
+        ? ['Nothing to show', 'Everything here is unavailable right now, and unavailable files are hidden.']
+        : words.trim()
+          ? ['No matches', `Nothing here matches “${words.trim()}”.`]
+          : state.scanning && group !== 'history' && group !== 'playlist'
+            ? ['Looking through your folders…', 'Music and videos show up as they are found.']
+            : EMPTY[playlist ? 'playlist' : (view as keyof typeof VIEW_TITLES)];
+    return (
+      <div className="empty">
+        <h2>{heading}</h2>
+        <p>{hint}</p>
+        {!hiddenNow && words.trim() && <button onClick={() => setSearch('')}>Clear search</button>}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <header className="view-header">
+        <div className="view-title">
+          <h1 title={title}>{title}</h1>
+          {playlist && (
+            <button
+              className="plain"
+              aria-label="Playlist options"
+              title="Playlist options"
+              aria-haspopup="menu"
+              onClick={(event) =>
+                showMenu({ label: playlist.name, entries: playlistMenu(app, playlist), ...below(event.currentTarget) })
+              }
+            >
+              <Icon name="more" />
+            </button>
+          )}
+          <div className="search">
+            <Icon name="search" />
+            <input
+              ref={searchBox}
+              type="search"
+              aria-label={`Search ${title}`}
+              placeholder="Search"
+              spellCheck={false}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && search) setSearch('');
+                else if (event.key === 'Escape' || event.key === 'ArrowDown' || event.key === 'Enter') list.current?.focus();
+                else return;
+                event.preventDefault();
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="toolbar">
+          <button className="primary" disabled={toPlay.length === 0} onClick={() => play(false)}>
+            <Icon name="play" filled />
+            Play {playWord}
+          </button>
+          <button
+            className="shuffle"
+            disabled={toPlay.length === 0}
+            aria-label={`Shuffle ${playWord}`}
+            title={`Shuffle ${playWord}`}
+            onClick={() => play(true)}
+          >
+            <Icon name="shuffle" />
+            <span>Shuffle</span>
+          </button>
+          {view === 'history' && (
+            <button
+              disabled={rows.length === 0}
+              onClick={() =>
+                showDialog(
+                  <Confirm title="Clear history?" confirm="Clear history" onConfirm={() => run(window.media.clearHistory())}>
+                    <p>The list of what you opened will be emptied. This can’t be undone.</p>
+                    <p>Your library, favorites and playlists stay as they are.</p>
+                  </Confirm>,
+                )
+              }
+            >
+              Clear history
+            </button>
+          )}
+          <span className="spacer" />
+          <span className="select">
+            <select
+              aria-label="Sort by"
+              title="Sort by"
+              value={sort.key}
+              onChange={(event) => changeSort(naturalSort(event.target.value as SortKey))}
+            >
+              {sortKeys(group).map((key) => <option key={key} value={key}>{SORT_LABELS[key]}</option>)}
+            </select>
+            <Icon name="open" />
+          </span>
+          <button
+            className="square"
+            disabled={sort.key === 'order'}
+            aria-label="Reverse order"
+            aria-pressed={sort.descending}
+            title={sort.descending ? 'Descending. Click to reverse.' : 'Ascending. Click to reverse.'}
+            onClick={() => changeSort({ ...sort, descending: !sort.descending })}
+          >
+            <Icon name={sort.descending ? 'down' : 'up'} />
+          </button>
+          <div className="segments" role="group" aria-label="Layout">
+            {(['list', 'grid'] as const).map((layout) => (
+              <button
+                key={layout}
+                className="square"
+                aria-label={layout === 'list' ? 'List' : 'Pictures'}
+                title={layout === 'list' ? 'List' : 'Pictures'}
+                aria-pressed={options.layout === layout}
+                onClick={() => onOptions({ ...options, layout })}
+              >
+                <Icon name={layout} />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="info">
+          <span role="status" className="amount">
+            {words.trim() ? `${shown.length.toLocaleString()} of ${count(rows.length)}` : count(shown.length)}
+            {chosen.length > 0 && `, ${chosen.length.toLocaleString()} selected`}
+          </span>
+          {unavailable > 0 && (
+            <>
+              <span>{unavailable.toLocaleString()} {hide ? 'hidden' : 'unavailable'}</span>
+              <button className="link" onClick={() => run(window.media.setHideUnavailable(!hide))}>
+                {hide ? 'Show unavailable' : 'Hide unavailable'}
+              </button>
+            </>
+          )}
+          {playlist && !canMove && rows.length > 1 && chosen.length < 2 && (
+            <span className="extra">To rearrange, clear the search and sort by playlist order</span>
+          )}
+          <span className="spacer" />
+          {chosen.length > 1 ? (
+            <>
+              <button
+                className="link"
+                onClick={() => favorite(chosen, !chosen.every((row) => row.item.favorite))}
+              >
+                {chosen.every((row) => row.item.favorite) ? 'Unfavorite selected' : 'Favorite selected'}
+              </button>
+              <button
+                className="link"
+                aria-haspopup="menu"
+                onClick={(event) =>
+                  showMenu({ label: 'Add to playlist', entries: addMenu(chosen), ...below(event.currentTarget) })
+                }
+              >
+                Add to playlist
+              </button>
+            </>
+          ) : (
+            state.scanning && (
+              <span className="scanning" role="status"><span className="spinner" />Looking for files…</span>
+            )
+          )}
+        </div>
+      </header>
+
+      {shown.length === 0 ? (
+        emptyState()
+      ) : (
+        <MediaList
+          key={options.layout}
+          scroller={list}
+          label={title}
+          rows={shown}
+          layout={options.layout}
+          wide={wide}
+          resetKey={`${sort.key} ${sort.descending} ${words}`}
+          headingOf={headingOf}
+          whenOf={whenOf}
+          selection={selection}
+          onSelection={setSelection}
+          onOpen={(row) => void run(window.media.openItem(row.item.id))}
+          onFavorite={(row) => void favorite(selection.keys.has(row.key) ? chosen : [row], !row.item.favorite)}
+          onMenu={openMenu}
+          onRemove={playlist && (() => remove(chosen))}
+          onMove={canMove ? move : undefined}
+          onStep={canMove ? (by) => step(chosen, by) : undefined}
+        />
+      )}
+    </>
+  );
+}

@@ -1,142 +1,103 @@
-import { useEffect, useState } from 'react';
-import type { ActionResult, LibraryItem, LibraryState } from '../shared/types.ts';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ActionResult, LibraryState } from '../shared/types.ts';
+import { AppContext, type AppContextValue } from './app-context.ts';
+import { Banner } from './Dialog.tsx';
+import { LibraryView } from './LibraryView.tsx';
+import { Menu, type MenuRequest } from './Menu.tsx';
+import { Sidebar } from './Sidebar.tsx';
+import { playlistIn, readOptions, type Options, type ViewId } from './view.ts';
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-}
-
-const UNAVAILABLE = { offline: 'Offline', gone: 'Not in library' };
+const OPTIONS_KEY = 'view-options';
+const NOTE_MS = 4000;
 
 export function App() {
   const [state, setState] = useState<LibraryState | null>(null);
-  const [view, setView] = useState<'all' | 'favorites'>('all');
-  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [chosenView, go] = useState<ViewId>('all');
+  const [options, setOptions] = useState(() => readOptions(localStorage.getItem(OPTIONS_KEY)));
   const [problem, setProblem] = useState('');
+  const [note, setNote] = useState('');
+  const [menu, setMenu] = useState<MenuRequest | null>(null);
+  const [dialog, setDialog] = useState<ReactNode>(null);
+  const noteTimer = useRef(0);
 
   useEffect(() => {
     const stop = window.media.onStateChanged(setState);
-    window.media.getState().then(setState, () => setProblem('The library could not be read.'));
+    window.media.getState().then(setState, () => setProblem('The library could not be read. Close the app and open it again.'));
     return stop;
   }, []);
 
-  async function perform(action: Promise<ActionResult>) {
+  const theme = state?.settings.theme;
+  useLayoutEffect(() => {
+    if (theme) document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const changeOptions = useCallback((next: Options) => {
+    setOptions(next);
+    localStorage.setItem(OPTIONS_KEY, JSON.stringify(next));
+  }, []);
+  const dismissProblem = useCallback(() => setProblem(''), []);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const run = useCallback(async (action: Promise<ActionResult>) => {
     setProblem('');
     try {
       const result = await action;
       if (!result.ok) setProblem(result.message);
+      return result.ok;
     } catch {
-      setProblem('That didn’t work. Nothing was changed.');
+      setProblem('That didn’t work. Please try again.');
+      return false;
     }
+  }, []);
+
+  const app = useMemo<AppContextValue | null>(
+    () =>
+      state && {
+        state,
+        go,
+        run,
+        problem,
+        dismissProblem,
+        say: (message) => {
+          clearTimeout(noteTimer.current);
+          setNote(message);
+          noteTimer.current = window.setTimeout(() => setNote(''), NOTE_MS);
+        },
+        showMenu: setMenu,
+        showDialog: (next) => {
+          setProblem('');
+          setDialog(next);
+        },
+        closeDialog: () => {
+          setProblem('');
+          setDialog(null);
+        },
+      },
+    [state, run, problem, dismissProblem],
+  );
+
+  if (!app || !state) {
+    return problem ? <p className="loading" role="alert">{problem}</p> : <p className="loading">Opening your library…</p>;
   }
 
-  function toggle(item: LibraryItem) {
-    const next = new Set(selected);
-    if (!next.delete(item.id)) next.add(item.id);
-    setSelected(next);
-  }
-
-  if (!state) return problem ? <p className="problem" role="alert">{problem}</p> : null;
-
-  const inView = state.items.filter((item) => (view === 'favorites' ? item.favorite : item.availability !== 'gone'));
-  const items = state.hideUnavailable ? inView.filter((item) => item.availability === 'available') : inView;
-  const toPlay = items.filter((item) => selected.has(item.id) && item.availability === 'available').map((item) => item.id);
+  // The playlist on screen may just have been deleted.
+  const view = chosenView.startsWith('playlist:') && !playlistIn(state, chosenView) ? 'all' : chosenView;
 
   return (
-    <>
-      <header>
-        <button className="primary" onClick={() => perform(window.media.addFolder())}>Add folder</button>
-        <button disabled={toPlay.length === 0} onClick={() => perform(window.media.playInVlc(toPlay))}>
-          {toPlay.length ? `Play ${toPlay.length} in VLC` : 'Play in VLC'}
-        </button>
-        <button aria-pressed={view === 'all'} onClick={() => setView('all')}>All</button>
-        <button aria-pressed={view === 'favorites'} onClick={() => setView('favorites')}>Favorites</button>
-        <label>
-          <input
-            type="checkbox"
-            checked={state.hideUnavailable}
-            onChange={(event) => perform(window.media.setHideUnavailable(event.target.checked))}
-          />
-          Hide unavailable files
-        </label>
-        <button disabled={state.scanning} onClick={() => perform(window.media.rescan())}>
-          {state.scanning ? 'Looking…' : 'Check for changes'}
-        </button>
-      </header>
-      {state.folders.length > 0 && (
-        <section aria-label="Folders">
-          {state.folders.map((folder) => (
-            <span className="folder" key={folder.id} title={folder.path}>
-              <span>{folder.path}</span>
-              {!folder.online && <em>offline</em>}
-              <button aria-label={`Remove ${folder.path}`} onClick={() => perform(window.media.removeFolder(folder.id))}>
-                ✕
-              </button>
-            </span>
-          ))}
-        </section>
-      )}
-      {state.notice && <p className="notice" role="status">{state.notice}</p>}
-      {problem && <p className="problem" role="alert">{problem}</p>}
-      <main>
-        {items.length === 0 && (
-          <p className="empty">
-            {state.scanning
-              ? 'Looking through your folders…'
-              : view === 'favorites'
-                ? 'No favorites to show. Click the star next to a file to add one.'
-                : state.folders.length
-                  ? 'No music or videos to show.'
-                  : 'Add a folder to see its music and videos.'}
-          </p>
-        )}
-        <ul>
-          {items.map((item) => {
-            const unavailable = item.availability !== 'available';
-            return (
-              <li
-                key={item.id}
-                className={unavailable ? 'unavailable' : undefined}
-                onDoubleClick={() => perform(window.media.openItem(item.id))}
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.has(item.id)}
-                  disabled={unavailable}
-                  onChange={() => toggle(item)}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                  aria-label={`Select ${item.title}`}
-                />
-                <button
-                  className="star"
-                  aria-pressed={item.favorite}
-                  aria-label={`Favorite ${item.title}`}
-                  onClick={() => perform(window.media.setFavorite(item.id, !item.favorite))}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                >
-                  {item.favorite ? '★' : '☆'}
-                </button>
-                <button
-                  className="name"
-                  title={`${item.fileName}\nDouble-click to open`}
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Enter') return;
-                    event.preventDefault();
-                    void perform(window.media.openItem(item.id));
-                  }}
-                >
-                  {item.title}
-                  {item.artist && <small>{item.artist}</small>}
-                </button>
-                {item.availability !== 'available' && <span>{UNAVAILABLE[item.availability]}</span>}
-                <span className="kind">{item.kind === 'music' ? 'Music' : 'Video'}</span>
-                <span className="size">{formatSize(item.size)}</span>
-              </li>
-            );
-          })}
-        </ul>
-      </main>
-    </>
+    <AppContext value={app}>
+      <div className="app">
+        <Sidebar view={view} />
+        <main>
+          {state.notice && (
+            <Banner kind="notice" onDismiss={() => run(window.media.dismissNotice())}>{state.notice}</Banner>
+          )}
+          {problem && <Banner kind="problem" onDismiss={dismissProblem}>{problem}</Banner>}
+          <LibraryView key={view} view={view} options={options} onOptions={changeOptions} />
+        </main>
+      </div>
+      <div className="note" role="status">{note && <span>{note}</span>}</div>
+      {menu && <Menu key={`${menu.x},${menu.y}`} {...menu} onClose={closeMenu} />}
+      {dialog}
+    </AppContext>
   );
 }

@@ -1,0 +1,105 @@
+import { memo, useState } from 'react';
+import type { LibraryItem } from '../shared/types.ts';
+import { Icon } from './Icons.tsx';
+import { formatDuration, formatSize, UNAVAILABLE, type Row } from './view.ts';
+
+// Pictures already known to be missing, so scrolling back doesn't ask again.
+const missing = new Set<string>();
+
+export function Picture({ item }: { item: LibraryItem }) {
+  const [, refresh] = useState(0);
+  // An offline file may have a picture again once its drive is back.
+  const key = `${item.id}/${item.size}/${item.availability}`;
+  return (
+    <span className="picture">
+      <Icon name={item.kind} />
+      {!missing.has(key) && (
+        <img
+          key={key}
+          src={`thumb/${item.id}?v=${item.size}`}
+          loading="lazy"
+          alt=""
+          draggable={false}
+          onError={() => {
+            missing.add(key);
+            refresh((times) => times + 1);
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+export interface MediaRowProps {
+  row: Row;
+  index: number;
+  selected: boolean;
+  current: boolean;
+  /** When it was opened or added, in views where that matters. */
+  when: string;
+  tile: boolean;
+}
+
+/** Clicks and keys are handled by MediaList, which finds the row by data-index. */
+export const MediaRow = memo(function MediaRow({ row: { item }, index, selected, current, when, tile }: MediaRowProps) {
+  const status = item.availability === 'available' ? '' : UNAVAILABLE[item.availability];
+  const kind = item.kind === 'music' ? 'Music' : 'Video';
+  const duration = formatDuration(item.duration);
+  const className = `${tile ? 'tile' : 'row'}${selected ? ' selected' : ''}${current ? ' current' : ''}${status ? ' unavailable' : ''}`;
+  const name = [item.title, item.artist, status].filter(Boolean).join(', ');
+  const star = (
+    <button
+      className="plain star"
+      tabIndex={-1}
+      data-action="favorite"
+      aria-label={`Favorite ${item.title}`}
+      aria-pressed={item.favorite}
+      title={item.favorite ? 'Remove from favorites' : 'Add to favorites'}
+    >
+      <Icon name="star" filled={item.favorite} />
+    </button>
+  );
+  const more = (
+    <button
+      className="plain more"
+      tabIndex={-1}
+      data-action="more"
+      aria-label={`More for ${item.title}`}
+      aria-haspopup="menu"
+      title="More"
+    >
+      <Icon name="more" />
+    </button>
+  );
+  const badge = status && <span className="badge">{status}</span>;
+
+  if (tile) {
+    return (
+      <div id={`row-${index}`} className={className} role="gridcell" aria-selected={selected} aria-label={name} data-index={index}>
+        <div className="tile-picture">
+          <Picture item={item} />
+          {duration && <span className="length">{duration}</span>}
+          {star}
+          {more}
+        </div>
+        <span className="title" title={item.title}>{item.title}</span>
+        <span className="detail">{badge || when || item.artist || kind}</span>
+      </div>
+    );
+  }
+  return (
+    <div id={`row-${index}`} className={className} role="row" aria-selected={selected} aria-label={name} data-index={index}>
+      <div role="gridcell"><Picture item={item} /></div>
+      <div role="gridcell" className="names">
+        <span className="title" title={`${item.title}\n${item.fileName}`}>{item.title}</span>
+        <span className="detail">{item.artist || kind}</span>
+      </div>
+      {badge && <div role="gridcell">{badge}</div>}
+      <div role="gridcell" className="album" title={item.album ?? undefined}>{item.album}</div>
+      {when && <div role="gridcell" className="number when">{when}</div>}
+      <div role="gridcell" className="number length">{duration}</div>
+      <div role="gridcell" className="number size">{formatSize(item.size)}</div>
+      <div role="gridcell" className="row-actions">{star}{more}</div>
+    </div>
+  );
+});

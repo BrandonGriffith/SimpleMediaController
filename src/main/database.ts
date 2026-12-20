@@ -7,8 +7,9 @@ const KEEP_BACKUPS = 14;
 const BACKUP_NAME = /^library \d{4}-\d{2}-\d{2}\.db$/;
 
 const SCHEMA = `
+  -- Numbers are never reused, so a saved picture can't turn up on a later item.
   CREATE TABLE items (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
     title TEXT NOT NULL,
     artist TEXT,
@@ -24,6 +25,7 @@ const SCHEMA = `
     fingerprint TEXT PRIMARY KEY,
     item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE
   );
+  CREATE INDEX fingerprints_by_item ON fingerprints(item_id);
   CREATE TABLE folders (
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL COLLATE NOCASE,
@@ -51,11 +53,14 @@ const SCHEMA = `
     item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     position INTEGER NOT NULL
   );
+  CREATE INDEX playlist_items_in_order ON playlist_items(playlist_id, position);
+  CREATE INDEX playlist_items_by_item ON playlist_items(item_id);
   CREATE TABLE history (
     id INTEGER PRIMARY KEY,
     item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     opened_at INTEGER NOT NULL
   );
+  CREATE INDEX history_by_item ON history(item_id);
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 

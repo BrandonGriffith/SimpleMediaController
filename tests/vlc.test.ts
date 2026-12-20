@@ -1,6 +1,21 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from 'vitest';
-import { buildPlaylist } from '../src/main/vlc.ts';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { openWithArguments } from '../src/main/open-with.ts';
+import { buildPlaylist, playerArguments, playPlaylist, shuffled } from '../src/main/vlc.ts';
+
+let folder: string;
+beforeEach(async () => {
+  folder = await mkdtemp(path.join(os.tmpdir(), 'smc-player-'));
+  // The playlist is written to the temp folder, where the real app may have its own.
+  vi.stubEnv('TEMP', folder);
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 test('keeps the order and survives unusual characters in names', () => {
   const paths = ['D:\\Music\\Hero’s Journey #1 100%.mp3', 'C:\\日本語\\a b & c.mp4', 'D:\\Music\\plain.mp3'];
@@ -8,4 +23,33 @@ test('keeps the order and survives unusual characters in names', () => {
   expect(lines[0]).toBe('#EXTM3U');
   const links = lines.filter((line) => !line.startsWith('#'));
   expect(links.map((link) => fileURLToPath(link))).toEqual(paths);
+});
+
+test('gives its options to VLC only', () => {
+  expect(playerArguments('C:\\Program Files\\VideoLAN\\VLC\\VLC.EXE', 'list.m3u8')).toEqual([
+    '--no-one-instance', '--no-repeat', '--no-loop', '--no-random', 'list.m3u8',
+  ]);
+  expect(playerArguments('C:\\vlc.exe\\other.exe', 'list.m3u8')).toEqual(['list.m3u8']);
+});
+
+test('writes the playlist, and reports a player that is no longer there', async () => {
+  await expect(playPlaylist(path.join(folder, 'missing.exe'), ['D:\\a.mp3'])).rejects.toMatchObject({ code: 'ENOENT' });
+  const playlist = await readFile(path.join(folder, 'SimpleMediaController', 'now-playing.m3u8'), 'utf8');
+  expect(playlist).toContain('file:///D:/a.mp3');
+});
+
+test('shuffles into a new list with the same things in it', () => {
+  const list = Object.freeze(Array.from({ length: 200 }, (_, n) => n));
+  const mixed = shuffled(list);
+  expect(mixed).not.toEqual(list);
+  expect([...mixed].sort((a, b) => a - b)).toEqual(list);
+  expect(shuffled([])).toEqual([]);
+});
+
+test('hands "Open with" the path as it is, and refuses names that could end it early', () => {
+  const file = 'D:\\My  Music\\Hero’s #1 100% 日本語.mp3';
+  expect(openWithArguments(file)).toEqual(['shell32.dll,OpenAs_RunDLL', file]);
+  for (const bad of ['D:\\a".mp3', 'D:\\a\nb.mp3', 'D:\\a\rb.mp3', 'song.mp3']) {
+    expect(() => openWithArguments(bad)).toThrow('can’t open a file');
+  }
 });

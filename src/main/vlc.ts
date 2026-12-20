@@ -50,24 +50,41 @@ const VLC_OPTIONS = ['--no-one-instance', '--no-repeat', '--no-loop', '--no-rand
 
 let playlistWindow: ChildProcess | null = null;
 
-export async function playInVlc(vlc: string, paths: string[]): Promise<void> {
+const isVlc = (player: string) => path.win32.basename(player).toLowerCase() === 'vlc.exe';
+
+/** Other players get only the playlist file, because they have their own options. */
+export function playerArguments(player: string, playlist: string): string[] {
+  return isVlc(player) ? [...VLC_OPTIONS, playlist] : [playlist];
+}
+
+export async function playPlaylist(player: string, files: string[]): Promise<void> {
   const folder = path.join(os.tmpdir(), 'SimpleMediaController');
   await mkdir(folder, { recursive: true });
   const playlist = path.join(folder, 'now-playing.m3u8');
-  await writeFile(playlist, buildPlaylist(paths), 'utf8');
+  await writeFile(playlist, buildPlaylist(files), 'utf8');
 
   await new Promise<void>((resolve, reject) => {
     // Replaces the last playlist, so two don't play over each other.
-    playlistWindow?.kill();
-    const child = spawn(vlc, [...VLC_OPTIONS, playlist], { detached: true, stdio: 'ignore' });
+    if (isVlc(player)) playlistWindow?.kill();
+    const child = spawn(player, playerArguments(player, playlist), { detached: true, stdio: 'ignore' });
     child.once('error', reject);
     child.once('exit', () => {
       if (playlistWindow === child) playlistWindow = null;
     });
     child.once('spawn', () => {
-      playlistWindow = child;
+      if (isVlc(player)) playlistWindow = child;
       child.unref();
       resolve();
     });
   });
+}
+
+/** A new list in random order. */
+export function shuffled<T>(list: readonly T[]): T[] {
+  const result = [...list];
+  for (let last = result.length - 1; last > 0; last--) {
+    const pick = Math.floor(Math.random() * (last + 1));
+    [result[last], result[pick]] = [result[pick]!, result[last]!];
+  }
+  return result;
 }

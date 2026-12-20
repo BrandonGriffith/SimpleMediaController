@@ -65,16 +65,20 @@ async function organized() {
   for (const [seed, name] of ['one', 'two', 'three'].entries()) await put(at('E', 'Music', `${name}.wav`), wav(seed + 1));
   const folder = await library.addFolder(at('E', 'Music'));
   const two = find('two')!.id;
-  library.setFavorite(two, true);
+  library.setFavorite([two], true);
   library.recordOpened(two);
   // Uses up the low row numbers, so a playlist entry's number can't be mistaken for an item's.
   library.createPlaylist('Earlier', [two, two, two, two, two]);
   const order = [find('three')!.id, two, find('one')!.id];
   const playlist = library.createPlaylist('Mix', order);
-  expect(library.playlistItems(playlist).map((item) => item.id)).toEqual(order);
+  expect(itemsIn(playlist)).toEqual(order);
   return { folder, two, playlist };
 }
-const playlistNow = (id: number) => library.playlistItems(id).map((item) => `${item.title}: ${item.availability}`);
+const entriesOf = (id: number) => library.playlists().find((playlist) => playlist.id === id)!.entries;
+const itemsIn = (id: number) => entriesOf(id).map((entry) => entry.itemId);
+const byId = (id: number) => library.items().find((item) => item.id === id);
+const playlistNow = (id: number) => itemsIn(id).map((itemId) => `${byId(itemId)!.title}: ${byId(itemId)!.availability}`);
+const opened = () => library.history().map((entry) => entry.itemId);
 const whole = ['three: available', 'two: available', 'one: available'];
 
 test('these tests use the database built into Electron', () => {
@@ -85,18 +89,24 @@ test('removing a folder keeps its favorites, playlists and history, and adding i
   const { folder, two, playlist } = await organized();
   await library.removeFolder(folder);
   expect(library.folders()).toEqual([]);
-  expect(library.items()).toMatchObject([{ id: two, favorite: true, availability: 'gone' }]);
+  expect(library.items().map(({ title, favorite, availability }) => [title, favorite, availability])).toEqual([
+    ['one', false, 'gone'],
+    ['three', false, 'gone'],
+    ['two', true, 'gone'],
+  ]);
+  expect(opened()).toEqual([two]);
   expect(playlistNow(playlist)).toEqual(['three: gone', 'two: gone', 'one: gone']);
   expect(await library.findCopy(two)).toBeNull();
 
   await library.rescan();
-  expect(titles()).toEqual(['two']);
+  await library.rescan(folder);
+  expect(library.items().map((item) => item.availability)).toEqual(['gone', 'gone', 'gone']);
 
   await library.addFolder(at('E', 'Music'));
   expect(titles()).toEqual(['one', 'three', 'two']);
   expect(find('two')).toMatchObject({ id: two, favorite: true, availability: 'available' });
   expect(playlistNow(playlist)).toEqual(whole);
-  expect(library.history()).toEqual([two]);
+  expect(opened()).toEqual([two]);
   expect(count('items')).toBe(3);
 });
 
@@ -248,7 +258,8 @@ test('a different file under an old name is a new item, and the old one is remem
     { favorite: true, availability: 'gone' },
     { favorite: false, availability: 'available' },
   ]);
-  expect(library.playlistItems(playlist)[1]).toMatchObject({ id: two, availability: 'gone' });
+  expect(itemsIn(playlist)[1]).toBe(two);
+  expect(byId(two)).toMatchObject({ availability: 'gone' });
 });
 
 test('a playlist keeps the place of a missing file', async () => {
@@ -270,7 +281,7 @@ test('everything is still there after closing and reopening', async () => {
   library = new Library(db, drives);
   expect(find('two')).toMatchObject({ id: two, favorite: true });
   expect(playlistNow(playlist)).toEqual(whole);
-  expect(library.history()).toEqual([two]);
+  expect(opened()).toEqual([two]);
   expect(library.getSetting('hideUnavailable')).toBe('yes');
 });
 
@@ -304,4 +315,378 @@ test('never changes a media file', async () => {
   await library.removeFolder(folder);
   await library.addFolder(at('E', 'Music'));
   expect(await look()).toEqual(before);
+});
+
+test('items that are gone are listed only if a favorite, playlist or the history needs them', async () => {
+  for (const [seed, name] of ['plain', 'loved', 'listed', 'opened'].entries()) await put(at('E', 'Music', `${name}.wav`), wav(seed + 1));
+  const folder = await library.addFolder(at('E', 'Music'));
+  library.setFavorite([find('loved')!.id], true);
+  library.createPlaylist('Mix', [find('listed')!.id]);
+  library.recordOpened(find('opened')!.id);
+  await library.removeFolder(folder);
+  expect(titles()).toEqual(['listed', 'loved', 'opened']);
+  library.clearHistory();
+  expect(library.history()).toEqual([]);
+  expect(titles()).toEqual(['listed', 'loved']);
+});
+
+test('items have their length and when they were added', async () => {
+  const before = Date.now();
+  await put(at('E', 'Music', 'long.wav'), wav(1, 3));
+  await library.addFolder(at('E', 'Music'));
+  const { id, size, duration, addedAt } = find('long')!;
+  expect(duration).toBeCloseTo(3);
+  expect(addedAt).toBeGreaterThanOrEqual(before);
+  expect(addedAt).toBeLessThanOrEqual(Date.now());
+  expect(library.pictureInfo(id)).toEqual({ id, kind: 'music', size, duration });
+  expect(library.pictureInfo(999)).toBeNull();
+  expect(library.pictureInfo('1' as never)).toBeNull();
+});
+
+/** Songs named 10 to 59: enough for two batches. */
+async function fifty() {
+  for (let n = 10; n < 60; n += 1) await put(at('E', 'Music', `${n}.wav`), wav(n));
+}
+/** Makes the next scan read all fifty again. */
+async function touchFifty() {
+  for (let n = 10; n < 60; n += 1) await utimes(at('E', 'Music', `${n}.wav`), 5, 5);
+}
+
+test('files appear in batches while a scan is still going', async () => {
+  await fifty();
+  await put(at('E', 'Music', 'last.wav'), wav(99));
+  const seen: number[] = [];
+  library.onProgress = () => {
+    expect(db.isTransaction).toBe(false);
+    seen.push(library.items().length);
+  };
+  await library.addFolder(at('E', 'Music'));
+  expect(seen).toEqual([25, 50, 51]);
+  await library.rescan();
+  expect(seen).toHaveLength(3);
+});
+
+test('a file moved during a big change is never shown as gone', async () => {
+  const { two } = await organized();
+  await fifty();
+  await rename(at('E', 'Music', 'two.wav'), at('E', 'Music', 'zz.wav'));
+  const during: (string | undefined)[] = [];
+  library.onProgress = () => during.push(byId(two)?.availability);
+  await library.rescan();
+  expect(during).toEqual(['available', 'available', 'available']);
+  expect(await library.findCopy(two)).toBe(at('E', 'Music', 'zz.wav'));
+});
+
+test('trading names works even when the two files are saved in different batches', async () => {
+  await fifty();
+  await library.addFolder(at('E', 'Music'));
+  const [first, last] = [find('10')!.id, find('59')!.id];
+  await rename(at('E', 'Music', '10.wav'), at('E', 'Music', 'swap.wav'));
+  await rename(at('E', 'Music', '59.wav'), at('E', 'Music', '10.wav'));
+  await rename(at('E', 'Music', 'swap.wav'), at('E', 'Music', '59.wav'));
+  await touchFifty();
+  await library.rescan();
+  expect(await library.findCopy(first)).toBe(at('E', 'Music', '59.wav'));
+  expect(await library.findCopy(last)).toBe(at('E', 'Music', '10.wav'));
+  expect([count('items'), count('locations')]).toEqual([50, 50]);
+});
+
+test('closing the library during a scan keeps whole batches and marks nothing missing', async () => {
+  const { two } = await organized();
+  await fifty();
+  await rm(at('E', 'Music', 'two.wav'));
+  library.onProgress = () => db.close();
+  const scans = await Promise.allSettled([library.rescan(), library.rescan(), library.checkDrives()]);
+  expect(scans.map((scan) => scan.status)).toEqual(['rejected', 'rejected', 'rejected']);
+
+  db = openDatabase(at('data', 'library.db'), at('backups')).db;
+  library = new Library(db, drives);
+  expect([count('items'), count('locations')]).toEqual([28, 28]);
+  expect(byId(two)).toMatchObject({ favorite: true, availability: 'available' });
+  await library.rescan();
+  expect([count('items'), count('locations')]).toEqual([53, 53]);
+  expect(byId(two)).toMatchObject({ favorite: true, availability: 'gone' });
+});
+
+test('forgetting items during a scan that is finding them again does no harm', async () => {
+  await fifty();
+  await library.addFolder(at('E', 'Music'));
+  library.createPlaylist('All', library.items().map((item) => item.id));
+  await rename(at('E', 'Music'), at('E', 'away'));
+  await mkdir(at('E', 'Music'));
+  await library.rescan();
+  expect(library.items().map((item) => item.availability)).toEqual(Array(50).fill('gone'));
+  await rm(at('E', 'Music'), { recursive: true });
+  await rename(at('E', 'away'), at('E', 'Music'));
+  await touchFifty();
+  await rm(at('E', 'Music', '35.wav'));
+  library.onProgress = () => {
+    library.onProgress = null;
+    library.forgetItems(library.items().filter((item) => item.availability === 'gone').map((item) => item.id));
+  };
+  await library.rescan();
+  expect(library.items().map((item) => item.availability)).toEqual(Array(49).fill('available'));
+  expect([count('items'), count('locations'), count('playlist_items')]).toEqual([49, 49, 25]);
+});
+
+test('one folder can be scanned alone', async () => {
+  const { folder } = await organized();
+  await put(at('E', 'Other', 'four.wav'), wav(4));
+  await library.addFolder(at('E', 'Other'));
+  await put(at('E', 'Music', 'five.wav'), wav(5));
+  await put(at('E', 'Other', 'six.wav'), wav(6));
+  await library.rescan(folder);
+  expect(titles()).toEqual(['five', 'four', 'one', 'three', 'two']);
+});
+
+test('checking drives notices one that was unplugged and one that came back', async () => {
+  const { two } = await organized();
+  expect(await library.checkDrives()).toBe(false);
+
+  plugged.clear();
+  expect(await library.checkDrives()).toBe(true);
+  expect(byId(two)).toMatchObject({ availability: 'offline' });
+  expect(await library.checkDrives()).toBe(false);
+
+  await put(at('E', 'Music', 'new.wav'), wav(9));
+  plugged.set('E', 'drive-one');
+  expect(await library.checkDrives()).toBe(true);
+  expect(byId(two)).toMatchObject({ availability: 'available' });
+  expect(find('new')).toBeDefined();
+  expect(await library.checkDrives()).toBe(false);
+});
+
+test('checking drives follows one to a new letter, and leaves removed folders alone', async () => {
+  const { folder, two } = await organized();
+  await rename(at('E'), at('G'));
+  plugged = new Map([['G', 'drive-one']]);
+  expect(await library.checkDrives()).toBe(true);
+  expect(await library.findCopy(two)).toBe(at('G', 'Music', 'two.wav'));
+  await library.removeFolder(folder);
+  plugged.clear();
+  expect(await library.checkDrives()).toBe(false);
+});
+
+test('favorites can be set for several items at once', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  library.setFavorite([one, find('three')!.id], true);
+  expect(library.items().map((item) => item.favorite)).toEqual([true, true, true]);
+  library.setFavorite([one, two], false);
+  expect(library.items().filter((item) => item.favorite).map((item) => item.title)).toEqual(['three']);
+});
+
+test('playlists can be created, renamed, added to and deleted', async () => {
+  const { two, playlist } = await organized();
+  const one = find('one')!.id;
+  const tenth = library.createPlaylist('  Mix 10 ', []);
+  const second = library.createPlaylist('mix 2', []);
+  expect(library.playlists().map((each) => each.name)).toEqual(['Earlier', 'Mix', 'mix 2', 'Mix 10']);
+
+  library.addToPlaylist(second, [two, one, two]);
+  library.addToPlaylist(second, [one]);
+  expect(itemsIn(second)).toEqual([two, one, two, one]);
+  library.renamePlaylist(second, ' Best ');
+  expect(library.playlists().map((each) => each.name)).toEqual(['Best', 'Earlier', 'Mix', 'Mix 10']);
+
+  library.deletePlaylist(second);
+  expect(library.playlists().map((each) => each.id)).not.toContain(second);
+  expect(itemsIn(tenth)).toEqual([]);
+  expect(playlistNow(playlist)).toEqual(whole);
+  expect(count('items')).toBe(3);
+});
+
+test('removing one copy of a repeated song leaves the others, and new ones still go last', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  const list = library.createPlaylist('Repeats', [two, one, two]);
+  const [first, middle, last] = entriesOf(list).map((entry) => entry.id);
+  library.removeFromPlaylist(list, [first!]);
+  expect(entriesOf(list)).toEqual([{ id: middle, itemId: one }, { id: last, itemId: two }]);
+  library.addToPlaylist(list, [one]);
+  expect(itemsIn(list)).toEqual([one, two, one]);
+
+  const other = library.createPlaylist('Other', [two]);
+  library.removeFromPlaylist(other, [middle!]);
+  expect(itemsIn(list)).toEqual([one, two, one]);
+});
+
+test('reordering takes exactly the current entries', async () => {
+  const { two, playlist } = await organized();
+  const list = library.createPlaylist('Repeats', [two, find('one')!.id, two]);
+  const [a, b, c] = entriesOf(list).map((entry) => entry.id) as [number, number, number];
+  library.reorderPlaylist(list, [c, a, b]);
+  expect(entriesOf(list).map((entry) => entry.id)).toEqual([c, a, b]);
+  const foreign = entriesOf(playlist)[0]!.id;
+  for (const wrong of [[c, a], [c, a, a], [c, a, b, b], [c, a, foreign], []]) {
+    expect(() => library.reorderPlaylist(list, wrong)).toThrow('has changed');
+  }
+  expect(entriesOf(list).map((entry) => entry.id)).toEqual([c, a, b]);
+});
+
+test('bad names, unknown numbers and wrong types are refused and change nothing', async () => {
+  const { two, playlist } = await organized();
+  const everything = () => JSON.stringify([library.folders(), library.items(), library.playlists(), library.history()]);
+  const before = everything();
+  const bad = (value: unknown) => value as never;
+  for (const name of ['', '   ', 'x'.repeat(201), bad(null), bad(5)]) {
+    expect(() => library.createPlaylist(name, [])).toThrow(/name/);
+    expect(() => library.renamePlaylist(playlist, name)).toThrow(/name/);
+  }
+  expect(() => library.renamePlaylist(999, 'New')).toThrow('no longer exists');
+  expect(() => library.deletePlaylist(999)).toThrow('no longer exists');
+  expect(() => library.addToPlaylist(999, [two])).toThrow('no longer exists');
+  expect(() => library.removeFromPlaylist(999, [])).toThrow('no longer exists');
+  expect(() => library.reorderPlaylist(999, [])).toThrow('no longer exists');
+  expect(() => library.createPlaylist('New', [two, 999])).toThrow('no longer in the library');
+  expect(() => library.addToPlaylist(playlist, [two, 999])).toThrow('no longer in the library');
+  expect(() => library.recordOpened(999)).toThrow('no longer in the library');
+  expect(() => library.setFavorite([two], bad('no'))).toThrow('Please try again');
+  for (const ids of [bad('1'), bad(null), bad({ length: 1 }), [bad('1')], [1.5], [NaN], [bad(null)], [bad([1])]]) {
+    expect(() => library.setFavorite(ids, false)).toThrow('Please try again');
+    expect(() => library.createPlaylist('New', ids)).toThrow('Please try again');
+    expect(() => library.addToPlaylist(playlist, ids)).toThrow('Please try again');
+    expect(() => library.removeFromPlaylist(playlist, ids)).toThrow('Please try again');
+    expect(() => library.reorderPlaylist(playlist, ids)).toThrow('Please try again');
+    expect(() => library.forgetItems(ids)).toThrow('Please try again');
+    expect(() => library.deletePlaylist(bad(ids))).toThrow('Please try again');
+    expect(() => library.linkItems(bad(ids), two)).toThrow('Please try again');
+    await expect(library.findCopy(bad(ids))).rejects.toThrow('Please try again');
+    await expect(library.removeFolder(bad(ids))).rejects.toThrow('Please try again');
+  }
+  expect(everything()).toBe(before);
+});
+
+test('the history is newest first and can be limited', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  library.recordOpened(one);
+  library.recordOpened(two);
+  expect(opened()).toEqual([two, one, two]);
+  expect(library.history(2).map((entry) => entry.itemId)).toEqual([two, one]);
+  expect(library.history()[0]!.openedAt).toBeGreaterThan(0);
+});
+
+test('only items that are gone can be forgotten, all or none', async () => {
+  const { folder, two, playlist } = await organized();
+  const one = find('one')!.id;
+  await rm(at('E', 'Music', 'two.wav'));
+  await library.rescan();
+  expect(() => library.forgetItems([two, one])).toThrow('Only items that are gone');
+  expect(byId(two)).toMatchObject({ favorite: true, availability: 'gone' });
+
+  library.forgetItems([two, two]);
+  expect(byId(two)).toBeUndefined();
+  expect(playlistNow(playlist)).toEqual(['three: available', 'one: available']);
+  expect(library.history()).toEqual([]);
+  expect([count('items'), count('locations'), count('fingerprints')]).toEqual([2, 2, 2]);
+
+  plugged.clear();
+  await library.checkDrives();
+  expect(() => library.forgetItems([one])).toThrow('Only items that are gone');
+
+  plugged.set('E', 'drive-one');
+  await library.removeFolder(folder);
+  library.forgetItems([one]);
+  await library.addFolder(at('E', 'Music'));
+  expect(titles()).toEqual(['one', 'three']);
+  expect(playlistNow(playlist)).toEqual(['three: available']);
+});
+
+test('linking gives everything remembered to the available item', async () => {
+  const { two, playlist } = await organized();
+  const original = await readFile(at('E', 'Music', 'two.wav'));
+  await rm(at('E', 'Music', 'two.wav'));
+  await put(at('E', 'Music', 'converted.wav'), wav(9, 4));
+  await library.rescan();
+  const converted = find('converted')!.id;
+  db.prepare('UPDATE items SET added_at = 1000 WHERE id = ?').run(two);
+
+  library.linkItems(two, converted);
+  expect(byId(two)).toBeUndefined();
+  expect(byId(converted)).toMatchObject({ title: 'converted', favorite: true, availability: 'available', addedAt: 1000 });
+  expect(playlistNow(playlist)).toEqual(['three: available', 'converted: available', 'one: available']);
+  expect(opened()).toEqual([converted]);
+
+  // The old file is now known as another copy of the same item.
+  await put(at('E', 'Music', 'old copy.wav'), original);
+  await library.rescan();
+  expect(count('items')).toBe(3);
+  await rm(at('E', 'Music', 'converted.wav'));
+  expect(await library.findCopy(converted)).toBe(at('E', 'Music', 'old copy.wav'));
+});
+
+test('an offline item can be linked, and the other item’s own favorite and earlier date are kept', async () => {
+  await organized();
+  const one = find('one')!.id;
+  await put(at('F', 'Music', 'other.wav'), wav(9, 4));
+  plugged.set('F', 'drive-two');
+  await library.addFolder(at('F', 'Music'));
+  const other = find('other')!.id;
+  library.setFavorite([other], true);
+  db.prepare('UPDATE items SET added_at = 500 WHERE id = ?').run(other);
+  plugged.delete('E');
+  await library.checkDrives();
+  library.linkItems(one, other);
+  expect(byId(other)).toMatchObject({ favorite: true, addedAt: 500 });
+
+  plugged.set('E', 'drive-one');
+  await library.checkDrives();
+  expect(count('items')).toBe(3);
+  await rm(at('F', 'Music', 'other.wav'));
+  expect(await library.findCopy(other)).toBe(at('E', 'Music', 'one.wav'));
+});
+
+test('links that make no sense are refused and change nothing', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  expect(() => library.linkItems(one, two)).toThrow('still available');
+  await rm(at('E', 'Music', 'two.wav'));
+  await rm(at('E', 'Music', 'three.wav'));
+  await library.rescan();
+  const three = find('three')!.id;
+  expect(() => library.linkItems(two, two)).toThrow('two different');
+  expect(() => library.linkItems(two, three)).toThrow('that is available');
+  expect(() => library.linkItems(two, 999)).toThrow('no longer in the library');
+  db.prepare("UPDATE items SET kind = 'video' WHERE id = ?").run(one);
+  expect(() => library.linkItems(two, one)).toThrow('Music can only');
+  expect(byId(two)).toMatchObject({ favorite: true, availability: 'gone' });
+  expect(byId(one)).toMatchObject({ favorite: false });
+});
+
+test('stays quick with 5000 items', () => {
+  db.exec(`
+    BEGIN;
+    INSERT INTO folders (id, path, volume) VALUES (1, 'one', 'v'), (2, 'two', 'v');
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+      INSERT INTO items (id, kind, title, file_name, size, added_at)
+      SELECT i, 'music', 'Song ' || (i * 7919 % 5000), 'song.mp3', i, i FROM n;
+    INSERT INTO locations (item_id, folder_id, relative_path, size, modified_ms)
+      SELECT items.id, folders.id, 'song ' || items.id, items.size, 1 FROM items, folders;
+    INSERT INTO playlists (id, name, created_at) VALUES (1, 'Everything', 1);
+    INSERT INTO playlist_items (playlist_id, item_id, position) SELECT 1, id, id FROM items;
+    INSERT INTO history (item_id, opened_at) SELECT id, id FROM items;
+    COMMIT;`);
+  const time = (work: () => void) => {
+    const started = performance.now();
+    work();
+    return Math.round(performance.now() - started);
+  };
+  const took = {
+    items: time(() => expect(library.items()).toHaveLength(5000)),
+    playlists: time(() => expect(library.playlists()[0]!.entries).toHaveLength(5000)),
+    history: time(() => expect(library.history()).toHaveLength(500)),
+  };
+  if (process.env.SMC_SHOW_TIMES) console.log('Milliseconds:', took);
+  expect(took.items + took.playlists + took.history).toBeLessThan(1000);
+});
+
+test('the number of a forgotten item is never given to another', async () => {
+  const { folder } = await organized();
+  const newest = Math.max(...library.items().map((item) => item.id));
+  await library.removeFolder(folder);
+  library.forgetItems([newest]);
+  await put(at('E', 'More', 'new.wav'), wav(20));
+  await library.addFolder(at('E', 'More'));
+  expect(find('new')!.id).toBeGreaterThan(newest);
 });
