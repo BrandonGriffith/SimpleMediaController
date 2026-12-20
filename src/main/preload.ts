@@ -16,6 +16,7 @@ const api: AppApi = {
   deletePlaylist: (playlistId) => ipcRenderer.invoke('delete-playlist', playlistId),
   addToPlaylist: (playlistId, itemIds) => ipcRenderer.invoke('add-to-playlist', playlistId, itemIds),
   removeFromPlaylist: (playlistId, entryIds) => ipcRenderer.invoke('remove-from-playlist', playlistId, entryIds),
+  restoreToPlaylist: (playlistId, places) => ipcRenderer.invoke('restore-to-playlist', playlistId, places),
   reorderPlaylist: (playlistId, entryIds) => ipcRenderer.invoke('reorder-playlist', playlistId, entryIds),
   clearHistory: () => ipcRenderer.invoke('clear-history'),
   forgetItems: (itemIds) => ipcRenderer.invoke('forget-items', itemIds),

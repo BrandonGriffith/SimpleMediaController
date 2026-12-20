@@ -2,14 +2,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
-import type { ActionResult, CreateResult, LibraryState, Theme } from '../shared/types.ts';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
+import type { ActionResult, CreateResult, LibraryState, PlaylistPlace, Theme } from '../shared/types.ts';
 import { backUp, openDatabase } from './database.ts';
 import { Library } from './library.ts';
 import { openWith } from './open-with.ts';
 import { Thumbnails } from './thumbnails.ts';
 import { findVlc, playPlaylist, shuffled } from './vlc.ts';
 import { FolderWatcher } from './watch.ts';
+import { readPlace } from './window-place.ts';
 
 /** How often to look for drives that were plugged in or removed. */
 const DRIVE_CHECK_MS = 20_000;
@@ -182,20 +183,22 @@ handle('open-with', (itemId: number) => withCopy(itemId, openWith));
 handle('show-in-folder', (itemId: number) => withCopy(itemId, (file) => shell.showItemInFolder(file)));
 
 handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<ActionResult> => {
-  const files: string[] = [];
+  const found: { itemId: number; file: string }[] = [];
   for (const itemId of itemIds.filter(isId)) {
     const file = await library.findCopy(itemId);
-    if (file) files.push(file);
+    if (file) found.push({ itemId, file });
   }
-  if (files.length === 0) return failed('None of those files can be reached right now.');
-  const player = library.getSetting('playerPath') || (await findVlc());
+  const queue = shuffle ? shuffled(found) : found;
+  if (queue.length === 0) return failed('None of those files can be reached right now.');
+  // Automated checks name a harmless program, so no player opens.
+  const player = (testData && process.env.SMC_TEST_PLAYER) || library.getSetting('playerPath') || (await findVlc());
   if (!player) return failed('VLC was not found on this PC. You can choose another player in Settings.');
   try {
-    await playPlaylist(player, shuffle ? shuffled(files) : files);
-    return { ok: true };
+    await playPlaylist(player, queue.map(({ file }) => file));
   } catch (error) {
     return failed(`The player could not be started: ${(error as NodeJS.ErrnoException).code ?? 'unknown problem'}.`);
   }
+  return change(() => library.recordOpened(queue.map(({ itemId }) => itemId)));
 });
 
 handle('set-favorite', (itemIds: number[], favorite: boolean) => change(() => library.setFavorite(itemIds, favorite)));
@@ -209,6 +212,9 @@ handle('rename-playlist', (id: number, name: string) => change(() => library.ren
 handle('delete-playlist', (id: number) => change(() => library.deletePlaylist(id)));
 handle('add-to-playlist', (id: number, itemIds: number[]) => change(() => library.addToPlaylist(id, itemIds)));
 handle('remove-from-playlist', (id: number, entryIds: number[]) => change(() => library.removeFromPlaylist(id, entryIds)));
+handle('restore-to-playlist', (id: number, places: PlaylistPlace[]) =>
+  change(() => library.restoreToPlaylist(id, places)),
+);
 handle('reorder-playlist', (id: number, entryIds: number[]) => change(() => library.reorderPlaylist(id, entryIds)));
 
 handle('clear-history', () => change(() => library.clearHistory()));
@@ -269,10 +275,22 @@ function servePage() {
   });
 }
 
+/** Kept as it was before maximizing, so leaving full size goes back to it. */
+function savePlace(window: BrowserWindow) {
+  try {
+    library.setSetting('window', JSON.stringify({ ...window.getNormalBounds(), maximized: window.isMaximized() }));
+  } catch (error) {
+    console.error('The window’s place could not be saved:', (error as Error).message);
+  }
+}
+
 async function openWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1000,
-    height: 720,
+  const { maximized, ...place } = readPlace(
+    library.getSetting('window'),
+    screen.getAllDisplays().map((display) => display.workArea),
+  ) ?? { width: 1000, height: 720, maximized: false };
+  const window = new BrowserWindow({
+    ...place,
     minWidth: 480,
     minHeight: 360,
     title: 'Simple Media Controller',
@@ -285,9 +303,15 @@ async function openWindow() {
       nodeIntegration: false,
     },
   });
+  mainWindow = window;
+  if (maximized) window.maximize();
+  window.on('close', () => savePlace(window));
   mainWindow.on('closed', () => (mainWindow = null));
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  mainWindow.webContents.on('will-navigate', (event) => {
+    // Reloading the page counts as navigating too.
+    if (event.url !== PAGE_URL) event.preventDefault();
+  });
   await mainWindow.loadURL(PAGE_URL);
 }
 

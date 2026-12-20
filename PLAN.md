@@ -30,7 +30,8 @@ Each item gets a **fingerprint**: its size plus a hash of 16 small samples sprea
 | A drive is unplugged | Items show as "offline". Nothing is treated as deleted. |
 | A drive comes back with another letter | Recognized, because the drive's own ID is stored, not just its letter. |
 | You edit a song's tags (same path, similar length) | Kept as the same item, with a new fingerprint. |
-| A different file takes over an old name | Treated as a new item. The old one is still remembered. |
+| A different file takes over an old name | Treated as a new item. The old one is still remembered if it was a favorite, in a playlist or in the history. |
+| A file is still being copied in | Added once it stops changing, so a half-copied file doesn't become an item of its own. |
 | A playlist contains a missing file | Greyed out in its place, or hidden if you set that. Left out when the playlist is played. |
 
 Known limit: if a file is both moved **and** changed (for example, converted to another format) while the app isn't watching, it looks new. A "this is the same as..." button lets you link the two by hand.
@@ -47,7 +48,7 @@ Forgetting an item for good is always a separate, deliberate action with a confi
 - Play a whole playlist: the app hands the list to your player as a standard playlist file (M3U), in order or shuffled
 - Favorites
 - Playlists: create, rename, reorder by dragging, delete
-- History of what you opened and when, and "Recently added"
+- History of what you opened or sent to the player and when, and "Recently added"
 - Remembering everything in the table above
 
 **Later, in rough order of value**
@@ -77,7 +78,7 @@ Scanning runs in the background, so the window stays responsive and files appear
 ### Packages
 
 - Exact versions only, at least 14 days old when chosen, from the official npm registry. Install with `npm ci`. Packages can't run setup scripts (`.npmrc`).
-- Electron's program file (45.6.1) is a separate download with no digital signature. The user allowed this version on 2026-12-19, after its hash matched and virus scans were clean. Ask again before changing version. `npm ci` removes it, and it must then be put back with the same checks.
+- Electron's program file (45.6.1) is a separate download with no digital signature. The user allowed this version on 2026-12-19, after its hash matched and virus scans were clean. Ask again before changing version. `npm ci` removes it, and it must then be put back with the same checks. The scripts never download it: they stop with a message if it is missing or another version. GitHub's own test computers download it fresh and check it against the package's checksums.
 - No packaging tools (`electron-builder`, Electron Forge, Electron Packager). The user decided on 2026-12-19 that the app always runs from its project folder and is never packaged.
 
 ### Data
@@ -117,7 +118,7 @@ Privacy (the user's decision, 2026-12-19):
 - **One file:** Windows opens it with its default program, the same as double-clicking it in File Explorer. Any format works if you have a program for it, and changing the default in Windows changes it here too.
 - **A playlist:** the app writes a temporary M3U file and opens it in VLC, which is installed, or another player you pick in settings. It opens VLC directly, because Windows may open playlist files in its own Media Player. The playlist gets its own VLC window with repeat and shuffle off, because either one, if turned on in VLC, would spoil the order. The saved VLC settings aren't changed.
 
-Because playback happens in another program, the app knows that you opened something but not how much you watched. Pausing, volume and resuming belong to that player.
+Because playback happens in another program, the app knows that you opened something but not how much you watched. Playing a list puts every file in it in the history, even if you stop partway. Pausing, volume and resuming belong to that player.
 
 `.ts` can be a video or a TypeScript code file, so the app checks inside before listing one.
 

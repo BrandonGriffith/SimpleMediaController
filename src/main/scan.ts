@@ -11,6 +11,8 @@ export interface FoundFile {
 
 export interface FolderScan {
   files: FoundFile[];
+  /** Files that don't hold any music or video, though one still being copied in may soon. */
+  skipped: FoundFile[];
   /** Relative paths that could not be read. Nothing under them may be treated as deleted. */
   unreadable: string[];
 }
@@ -24,6 +26,12 @@ const KINDS = new Map<string, MediaKind>([
 /** These extensions are also used by TypeScript code, so the contents decide. */
 const CHECK_CONTENTS = new Set(['.ts', '.mts']);
 const SKIP_FOLDERS = new Set(['$recycle.bin', 'system volume information', 'node_modules', '.git']);
+
+const kindOf = (file: string) => KINDS.get(path.extname(file).toLowerCase());
+
+/** Goes by the name alone. */
+export const isMediaName = (file: string) => kindOf(file) !== undefined;
+export const isSkippedFolder = (name: string) => SKIP_FOLDERS.has(name.toLowerCase());
 
 /** MPEG transport streams repeat the byte 0x47 every 188 bytes (192 in the Blu-ray variant). */
 export async function isTransportStream(file: string): Promise<boolean> {
@@ -40,12 +48,14 @@ export async function isTransportStream(file: string): Promise<boolean> {
 }
 
 /** Lists the music and videos under a folder. Only reads; links to other folders are not followed. */
-export async function scanFolder(folder: string): Promise<FolderScan> {
+export async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderScan> {
   const files: FoundFile[] = [];
+  const skipped: FoundFile[] = [];
   const unreadable: string[] = [];
   const pending = [folder];
 
   for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    signal?.throwIfAborted();
     let entries;
     try {
       entries = await readdir(current, { withFileTypes: true });
@@ -55,25 +65,26 @@ export async function scanFolder(folder: string): Promise<FolderScan> {
       continue;
     }
     for (const entry of entries) {
+      signal?.throwIfAborted();
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) {
-        if (!SKIP_FOLDERS.has(entry.name.toLowerCase())) pending.push(full);
+        if (!isSkippedFolder(entry.name)) pending.push(full);
         continue;
       }
-      const extension = path.extname(entry.name).toLowerCase();
-      const kind = KINDS.get(extension);
+      const kind = kindOf(entry.name);
       if (!entry.isFile() || !kind) continue;
       try {
-        if (CHECK_CONTENTS.has(extension) && !(await isTransportStream(full))) continue;
         const { size, mtimeMs } = await stat(full);
+        const checkContents = CHECK_CONTENTS.has(path.extname(entry.name).toLowerCase());
         // Empty files are all identical, so they can't be told apart.
-        if (size === 0) continue;
-        files.push({ relativePath: path.relative(folder, full), kind, size, modifiedMs: Math.trunc(mtimeMs) });
+        const usable = size > 0 && (!checkContents || (await isTransportStream(full)));
+        const file = { relativePath: path.relative(folder, full), kind, size, modifiedMs: Math.trunc(mtimeMs) };
+        (usable ? files : skipped).push(file);
       } catch {
         unreadable.push(path.relative(folder, full));
       }
     }
   }
 
-  return { files, unreadable };
+  return { files, skipped, unreadable };
 }

@@ -35,7 +35,7 @@ const reported = (...ids: number[]) =>
 async function ready(...folders: [id: number, path: string][]) {
   for (const [id, place] of folders) {
     for (let tries = 0; tries < 20 && !changes.includes(id); tries++) {
-      await writeFile(path.join(place, 'ready.txt'), 'x'.repeat(tries + 1));
+      await writeFile(path.join(place, 'ready.mp3'), 'x'.repeat(tries + 1));
       await wait(QUIET_MS + 150);
     }
     expect(changes).toContain(id);
@@ -108,4 +108,26 @@ test('reports nothing after it is closed', async () => {
   await writeFile(path.join(two, 'a.mp3'), 'x');
   await wait(LONG_ENOUGH);
   expect(changes).toEqual([]);
+});
+
+test('reports only media files and folders', { timeout: 20_000 }, async () => {
+  await writeFile(path.join(one, 'sub', 'song.mp3'), 'x');
+  watcher.watch([{ id: 1, path: one }]);
+  await ready([1, one]);
+  await writeFile(path.join(one, 'notes.txt'), 'x');
+  await writeFile(path.join(one, 'notes.txt'), 'more');
+  await rm(path.join(one, 'notes.txt'));
+  await wait(LONG_ENOUGH);
+  expect(changes).toEqual([]);
+
+  const changesAfter = async (work: Promise<unknown>) => {
+    await work;
+    await reported(1);
+    await wait(LONG_ENOUGH);
+    changes.length = 0;
+  };
+  await changesAfter(rename(path.join(one, 'sub'), path.join(one, 'renamed')));
+  await changesAfter(rename(path.join(one, 'renamed'), path.join(two, 'moved out')));
+  await changesAfter(rename(path.join(two, 'moved out'), path.join(one, 'moved in')));
+  await changesAfter(rm(path.join(one, 'moved in'), { recursive: true }));
 });

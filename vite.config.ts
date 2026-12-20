@@ -6,5 +6,12 @@ export default defineConfig({
   root: 'src/renderer',
   plugins: [react()],
   build: { outDir: '../../out/page', emptyOutDir: true, target: 'chrome150', modulePreload: { polyfill: false } },
-  test: { root: '.', include: ['tests/**/*.test.ts'], environment: 'node' },
+  test: {
+    root: '.',
+    include: ['tests/**/*.test.ts'],
+    environment: 'node',
+    // GitHub's shared computers sometimes pause for several seconds. A test that hangs still fails.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+  },
 });

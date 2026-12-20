@@ -5,7 +5,7 @@ import { Confirm } from './Dialog.tsx';
 import { Icon, type IconName } from './Icons.tsx';
 import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
 import { SettingsDialog } from './SettingsDialog.tsx';
-import { count, folderName, rowsIn, VIEW_TITLES, type ViewId } from './view.ts';
+import { count, countIn, folderName, VIEW_TITLES, type ViewId } from './view.ts';
 
 const VIEWS: [keyof typeof VIEW_TITLES, IconName][] = [
   ['all', 'library'],
@@ -21,10 +21,10 @@ export function Sidebar({ view }: { view: ViewId }) {
   const { state, go, run, showDialog, showMenu } = app;
   // Only matters in a narrow window, where the sidebar is a strip of icons until it is opened.
   const [open, setOpen] = useState(false);
-  const counts = useMemo(
-    () => new Map((['all', 'music', 'videos', 'favorites'] as const).map((id) => [id as ViewId, rowsIn(state, id).length])),
-    [state],
-  );
+  const counts = useMemo(() => {
+    const views: ViewId[] = ['all', 'music', 'videos', 'favorites', ...state.playlists.map(({ id }) => `playlist:${id}` as const)];
+    return new Map(views.map((id) => [id, countIn(state, id)]));
+  }, [state]);
 
   const viewButton = (id: ViewId, name: string, icon: IconName, number?: number) => (
     <button
@@ -90,7 +90,7 @@ export function Sidebar({ view }: { view: ViewId }) {
                     showMenu({ label: playlist.name, entries: playlistMenu(app, playlist), x: event.clientX, y: event.clientY });
                   }}
                 >
-                  {viewButton(`playlist:${playlist.id}`, playlist.name, 'playlist', playlist.entries.length)}
+                  {viewButton(`playlist:${playlist.id}`, playlist.name, 'playlist', counts.get(`playlist:${playlist.id}`))}
                 </li>
               ))}
             </ul>

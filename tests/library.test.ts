@@ -3,10 +3,14 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, 
 import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { setTimeout as wait } from 'node:timers/promises';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { openDatabase } from '../src/main/database.ts';
 import type { Drives } from '../src/main/drives.ts';
 import { Library } from '../src/main/library.ts';
+
+/** Short, so that scanning files the tests just made isn't slow. */
+const SETTLE_MS = 20;
 
 let base: string;
 let db: DatabaseSync;
@@ -25,7 +29,7 @@ beforeEach(async () => {
   base = await mkdtemp(path.join(os.tmpdir(), 'smc-library-'));
   plugged = new Map([['E', 'drive-one']]);
   db = openDatabase(at('data', 'library.db'), at('backups')).db;
-  library = new Library(db, drives);
+  library = new Library(db, drives, SETTLE_MS);
 });
 afterEach(async () => {
   db.close();
@@ -278,7 +282,7 @@ test('everything is still there after closing and reopening', async () => {
   library.setSetting('hideUnavailable', 'yes');
   db.close();
   db = openDatabase(at('data', 'library.db'), at('backups')).db;
-  library = new Library(db, drives);
+  library = new Library(db, drives, SETTLE_MS);
   expect(find('two')).toMatchObject({ id: two, favorite: true });
   expect(playlistNow(playlist)).toEqual(whole);
   expect(opened()).toEqual([two]);
@@ -400,7 +404,7 @@ test('closing the library during a scan keeps whole batches and marks nothing mi
   expect(scans.map((scan) => scan.status)).toEqual(['rejected', 'rejected', 'rejected']);
 
   db = openDatabase(at('data', 'library.db'), at('backups')).db;
-  library = new Library(db, drives);
+  library = new Library(db, drives, SETTLE_MS);
   expect([count('items'), count('locations')]).toEqual([28, 28]);
   expect(byId(two)).toMatchObject({ favorite: true, availability: 'available' });
   await library.rescan();
@@ -541,6 +545,12 @@ test('bad names, unknown numbers and wrong types are refused and change nothing'
   expect(() => library.createPlaylist('New', [two, 999])).toThrow('no longer in the library');
   expect(() => library.addToPlaylist(playlist, [two, 999])).toThrow('no longer in the library');
   expect(() => library.recordOpened(999)).toThrow('no longer in the library');
+  expect(() => library.recordOpened([two, 999])).toThrow('no longer in the library');
+  expect(() => library.restoreToPlaylist(999, [])).toThrow('no longer exists');
+  expect(() => library.restoreToPlaylist(playlist, [{ itemId: two, at: 0 }, { itemId: 999, at: 1 }])).toThrow('no longer in the library');
+  for (const places of [bad(null), [bad(null)], [bad({ itemId: two })], [{ itemId: two, at: -1 }], [{ itemId: two, at: 0.5 }]]) {
+    expect(() => library.restoreToPlaylist(playlist, places)).toThrow('Please try again');
+  }
   expect(() => library.setFavorite([two], bad('no'))).toThrow('Please try again');
   for (const ids of [bad('1'), bad(null), bad({ length: 1 }), [bad('1')], [1.5], [NaN], [bad(null)], [bad([1])]]) {
     expect(() => library.setFavorite(ids, false)).toThrow('Please try again');
@@ -549,6 +559,7 @@ test('bad names, unknown numbers and wrong types are refused and change nothing'
     expect(() => library.removeFromPlaylist(playlist, ids)).toThrow('Please try again');
     expect(() => library.reorderPlaylist(playlist, ids)).toThrow('Please try again');
     expect(() => library.forgetItems(ids)).toThrow('Please try again');
+    expect(() => library.recordOpened(ids)).toThrow('Please try again');
     expect(() => library.deletePlaylist(bad(ids))).toThrow('Please try again');
     expect(() => library.linkItems(bad(ids), two)).toThrow('Please try again');
     await expect(library.findCopy(bad(ids))).rejects.toThrow('Please try again');
@@ -689,4 +700,150 @@ test('the number of a forgotten item is never given to another', async () => {
   await put(at('E', 'More', 'new.wav'), wav(20));
   await library.addFolder(at('E', 'More'));
   expect(find('new')!.id).toBeGreaterThan(newest);
+});
+
+test('a list that is played is recorded in order, at one time', async () => {
+  const { two } = await organized();
+  const one = find('one')!.id;
+  library.clearHistory();
+  library.recordOpened([one, two, one]);
+  library.recordOpened([]);
+  expect(opened()).toEqual([one, two, one]);
+  expect(new Set(library.history().map((entry) => entry.openedAt)).size).toBe(1);
+});
+
+test('entries removed from a playlist can be put back where they were', async () => {
+  const { two, playlist } = await organized();
+  const [three, one] = [find('three')!.id, find('one')!.id];
+  library.addToPlaylist(playlist, [two, three]);
+  const before = itemsIn(playlist);
+  const entries = entriesOf(playlist);
+  library.removeFromPlaylist(playlist, [0, 1, 4].map((n) => entries[n]!.id));
+  expect(itemsIn(playlist)).toEqual([one, two]);
+  library.restoreToPlaylist(playlist, [4, 0, 1].map((at) => ({ itemId: before[at]!, at })));
+  expect(itemsIn(playlist)).toEqual(before);
+
+  library.restoreToPlaylist(playlist, [{ itemId: one, at: 100 }]);
+  library.addToPlaylist(playlist, [two]);
+  expect(itemsIn(playlist)).toEqual([...before, one, two]);
+});
+
+test('a file that is still being copied in is added once, when it is finished', async () => {
+  await organized();
+  // Longer than a slow disk may pause between two writes. In the app, the folder watcher covers longer pauses.
+  library = new Library(db, drives, 400);
+  const whole = wav(9, 5);
+  const file = at('E', 'Music', 'slow.wav');
+  await put(file, whole.subarray(0, 1000));
+  let copying = true;
+  const copy = async () => {
+    for (let size = 1100; copying; size += 100) await writeFile(file, whole.subarray(0, size));
+    await writeFile(file, whole);
+  };
+  const copied = copy();
+  await library.rescan();
+  expect(find('slow')).toBeUndefined();
+  copying = false;
+  await copied;
+
+  // Nothing asks for another scan.
+  await vi.waitFor(() => expect(find('slow')).toMatchObject({ size: whole.length, availability: 'available' }), { timeout: 10_000 });
+  expect([count('items'), count('locations')]).toEqual([4, 4]);
+});
+
+test('a file that was empty at first is picked up without being asked', async () => {
+  const { two } = await organized();
+  const original = await readFile(at('E', 'Music', 'two.wav'));
+  await put(at('E', 'Music', 'two.wav'), Buffer.alloc(0));
+  const soon = new Date(Date.now() + 10);
+  await utimes(at('E', 'Music', 'two.wav'), soon, soon);
+  const slower = new Library(db, drives, 500);
+  await slower.rescan();
+  expect(byId(two)).toMatchObject({ availability: 'available' });
+  await put(at('E', 'Music', 'two.wav'), original);
+  await put(at('E', 'Music', 'new.wav'), wav(9));
+  await vi.waitFor(() => expect(find('new')).toBeDefined(), { timeout: 10_000 });
+  expect(await library.findCopy(two)).not.toBeNull();
+});
+
+test('half of a file that was saved as an item is cleared away once the rest arrives', async () => {
+  await organized();
+  const file = at('E', 'Music', 'slow.wav');
+  await put(file, wav(9, 5).subarray(0, 9000));
+  await library.rescan();
+  const half = find('slow')!.id;
+  await put(file, wav(9, 5));
+  await library.rescan();
+  expect(find('slow')!.id).toBeGreaterThan(half);
+  expect([count('items'), count('locations'), count('fingerprints')]).toEqual([4, 4, 4]);
+});
+
+test('replaced files are kept if a playlist, the history or another copy needs them', async () => {
+  await organized();
+  library.clearHistory();
+  for (const [seed, name] of ['opened', 'copied', 'plain'].entries()) await put(at('E', 'More', `${name}.wav`), wav(seed + 20));
+  await put(at('E', 'More', 'copy.wav'), wav(21));
+  await library.addFolder(at('E', 'More'));
+  library.recordOpened(find('opened')!.id);
+  expect(count('items')).toBe(6);
+  for (const [seed, name] of ['opened', 'copied', 'plain'].entries()) await put(at('E', 'More', `${name}.wav`), wav(seed + 30, 4));
+  await put(at('E', 'Music', 'one.wav'), wav(40, 4));
+  await library.rescan();
+  // Four new ones, and only "plain" is forgotten.
+  expect(count('items')).toBe(9);
+});
+
+test('a file dated in the future is added straight away', async () => {
+  await put(at('E', 'Music', 'future.wav'), wav(1));
+  const later = new Date(Date.now() + 1e9);
+  await utimes(at('E', 'Music', 'future.wav'), later, later);
+  library = new Library(db, drives, 60_000);
+  await library.addFolder(at('E', 'Music'));
+  expect(titles()).toEqual(['future']);
+});
+
+test('removing a folder stops its scan, and other folders are still scanned', async () => {
+  const { folder, two } = await organized();
+  await put(at('E', 'Other', 'four.wav'), wav(70));
+  const other = await library.addFolder(at('E', 'Other'));
+  await fifty();
+  await rm(at('E', 'Music', 'two.wav'));
+  await put(at('E', 'Other', 'five.wav'), wav(71));
+  let removed: Promise<void> | undefined;
+  library.onProgress = () => {
+    removed ??= wait(1).then(() => library.removeFolder(folder));
+  };
+  const scans = [library.rescan(folder), library.rescan(folder), library.rescan(other)];
+  expect(await Promise.all(scans)).toEqual([undefined, undefined, undefined]);
+  await removed;
+  expect(library.folders().map(({ id }) => id)).toEqual([other]);
+  expect(find('five')).toBeDefined();
+  // The first batch was kept, and the missing file was not marked: the scan never finished.
+  expect(count('locations')).toBe(3 + 25 + 2);
+  expect(db.prepare('SELECT count(*) AS n FROM locations WHERE present = 0').get()).toEqual({ n: 0 });
+
+  library.onProgress = null;
+  await library.addFolder(at('E', 'Music'));
+  expect(count('locations')).toBe(3 + 50 + 2);
+  expect(byId(two)).toMatchObject({ favorite: true, availability: 'gone' });
+});
+
+test('a folder can be removed while it is being added, without waiting for recent files', async () => {
+  await put(at('E', 'Music', 'one.wav'), wav(1));
+  library = new Library(db, drives, 60_000);
+  const added = library.addFolder(at('E', 'Music'));
+  await vi.waitFor(() => expect(library.folders()).toHaveLength(1), { timeout: 10_000 });
+  await library.removeFolder(library.folders()[0]!.id);
+  expect(library.folders()).toEqual([]);
+  expect(await added).toEqual(expect.any(Number));
+  expect([count('items'), library.folders().length]).toEqual([0, 0]);
+});
+
+test('a folder removed while it waits to be added again stays removed', async () => {
+  const { folder } = await organized();
+  const added = library.addFolder(at('E', 'Music'));
+  await library.removeFolder(folder);
+  await added;
+  await library.rescan();
+  expect(library.folders()).toEqual([]);
 });

@@ -4,9 +4,11 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import electronPath from 'electron';
 import { build } from 'vite';
+import { electronPath } from './electron-path.mjs';
 
+// Checked first, so a missing program file stops everything before the build.
+const electron = electronPath();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function buildForElectron(entry, fileName, format) {
@@ -34,7 +36,7 @@ await Promise.all([
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 
-const app = spawn(electronPath, ['.', ...process.argv.slice(2)], { cwd: root, env, stdio: 'inherit' });
+const app = spawn(electron, ['.', ...process.argv.slice(2)], { cwd: root, env, stdio: 'inherit' });
 app.on('error', (error) => {
   console.error('Could not start Electron:', error.message);
   process.exitCode = 1;

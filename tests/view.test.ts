@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { LibraryItem, LibraryState } from '../src/shared/types.ts';
 import {
-  arrange, count, folderName, formatDay, formatDuration, formatSize, gapBeside, lineWith, linesOf, linkCandidates, matcher,
-  moveEntries, naturalSort, nextIndex, NOTHING, playlistIn, readOptions, rowsIn, select, sortRows, type Row,
+  arrange, count, countIn, folderName, formatDay, formatDuration, formatSize, gapBeside, lineWith, linesOf, linkCandidates, matcher,
+  moveEntries, naturalSort, nextIndex, NOTHING, placesOf, playlistIn, readOptions, rowsIn, select, sortRows, type Row,
 } from '../src/renderer/view.ts';
 
 const item = (id: number, more: Partial<LibraryItem> = {}): LibraryItem => ({
@@ -57,6 +57,14 @@ describe('what each view shows', () => {
     const shown = arrange(list, '', naturalSort('order'), false);
     expect(keys(shown.shown)).toEqual([70, 71, 72]);
     expect(shown.unavailable).toBe(1);
+  });
+
+  test.each([false, true])('the sidebar counts what each view shows (hiding: %s)', (hideUnavailable) => {
+    const now = { ...state, settings: { ...state.settings, hideUnavailable } };
+    const views = ['all', 'music', 'videos', 'favorites', 'playlist:7'] as const;
+    const counts = views.map((view) => countIn(now, view));
+    expect(counts).toEqual(hideUnavailable ? [1, 1, 0, 1, 2] : [2, 1, 1, 2, 3]);
+    expect(counts).toEqual(views.map((view) => arrange(rowsIn(now, view), '', naturalSort('title'), hideUnavailable).shown.length));
   });
 });
 
@@ -149,6 +157,17 @@ describe('selecting', () => {
     expect([...select(less, list, 0, { toggle: true, extend: true }).keys].sort()).toEqual([1, 2, 3, 4]);
   });
   test('a row that is not there changes nothing', () => expect(select(NOTHING, list, 9)).toBe(NOTHING));
+});
+
+describe('places to put removed entries back', () => {
+  const entries = [{ id: 70, itemId: 4 }, { id: 71, itemId: 1 }, { id: 72, itemId: 1 }, { id: 73, itemId: 5 }];
+  test('count every entry, and tell repeats of an item apart', () => {
+    expect(placesOf(entries, new Set([72]))).toEqual([{ itemId: 1, at: 2 }]);
+  });
+  test('are in playlist order, however the entries were chosen', () => {
+    expect(placesOf(entries, new Set([73, 70]))).toEqual([{ itemId: 4, at: 0 }, { itemId: 5, at: 3 }]);
+  });
+  test('leave out entries that are already gone', () => expect(placesOf(entries, new Set([99]))).toEqual([]));
 });
 
 describe('reordering', () => {

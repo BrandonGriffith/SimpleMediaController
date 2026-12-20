@@ -2,27 +2,29 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { ActionResult, LibraryState } from '../shared/types.ts';
 import { AppContext, type AppContextValue } from './app-context.ts';
 import { Banner } from './Dialog.tsx';
+import { ErrorScreen } from './ErrorScreen.tsx';
 import { LibraryView } from './LibraryView.tsx';
 import { Menu, type MenuRequest } from './Menu.tsx';
+import { Note } from './Note.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { playlistIn, readOptions, type Options, type ViewId } from './view.ts';
 
 const OPTIONS_KEY = 'view-options';
-const NOTE_MS = 4000;
 
 export function App() {
   const [state, setState] = useState<LibraryState | null>(null);
   const [chosenView, go] = useState<ViewId>('all');
   const [options, setOptions] = useState(() => readOptions(localStorage.getItem(OPTIONS_KEY)));
   const [problem, setProblem] = useState('');
-  const [note, setNote] = useState('');
+  const [unreadable, setUnreadable] = useState(false);
+  const [note, setNote] = useState<{ id: number; message: string; undo?: () => void } | null>(null);
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   const [dialog, setDialog] = useState<ReactNode>(null);
-  const noteTimer = useRef(0);
+  const lastNote = useRef(0);
 
   useEffect(() => {
     const stop = window.media.onStateChanged(setState);
-    window.media.getState().then(setState, () => setProblem('The library could not be read. Close the app and open it again.'));
+    window.media.getState().then(setState, () => setUnreadable(true));
     return stop;
   }, []);
 
@@ -36,6 +38,7 @@ export function App() {
     localStorage.setItem(OPTIONS_KEY, JSON.stringify(next));
   }, []);
   const dismissProblem = useCallback(() => setProblem(''), []);
+  const closeNote = useCallback(() => setNote(null), []);
   const closeMenu = useCallback(() => setMenu(null), []);
 
   const run = useCallback(async (action: Promise<ActionResult>) => {
@@ -58,11 +61,7 @@ export function App() {
         run,
         problem,
         dismissProblem,
-        say: (message) => {
-          clearTimeout(noteTimer.current);
-          setNote(message);
-          noteTimer.current = window.setTimeout(() => setNote(''), NOTE_MS);
-        },
+        say: (message, undo) => setNote({ id: ++lastNote.current, message, undo }),
         showMenu: setMenu,
         showDialog: (next) => {
           setProblem('');
@@ -77,7 +76,7 @@ export function App() {
   );
 
   if (!app || !state) {
-    return problem ? <p className="loading" role="alert">{problem}</p> : <p className="loading">Opening your library…</p>;
+    return unreadable ? <ErrorScreen /> : <p className="loading">Opening your library…</p>;
   }
 
   // The playlist on screen may just have been deleted.
@@ -95,7 +94,7 @@ export function App() {
           <LibraryView key={view} view={view} options={options} onOptions={changeOptions} />
         </main>
       </div>
-      <div className="note" role="status">{note && <span>{note}</span>}</div>
+      <div className="note" role="status">{note && <Note key={note.id} message={note.message} undo={note.undo} onClose={closeNote} />}</div>
       {menu && <Menu key={`${menu.x},${menu.y}`} {...menu} onClose={closeMenu} />}
       {dialog}
     </AppContext>

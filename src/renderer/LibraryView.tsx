@@ -7,8 +7,8 @@ import type { MenuEntry } from './Menu.tsx';
 import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
 import { SameAsDialog } from './SameAsDialog.tsx';
 import {
-  arrange, count, formatDate, formatDay, formatTime, gapBeside, isAvailable, moveEntries, naturalSort, NOTHING, playlistIn, rowsIn,
-  SORT_LABELS, sortGroup, sortKeys, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
+  arrange, count, formatDate, formatDay, formatTime, gapBeside, isAvailable, moveEntries, naturalSort, NOTHING, placesOf, playlistIn,
+  rowsIn, SORT_LABELS, sortGroup, sortKeys, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
 } from './view.ts';
 
 const EMPTY: Record<keyof typeof VIEW_TITLES | 'playlist', [title: string, hint: string]> = {
@@ -105,8 +105,15 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     const moving = new Set(targets.map((row) => row.key));
     if (moving.size) move(moving, gapBeside(shown.map((row) => row.key), moving, by));
   }
-  function remove(targets: Row[]) {
-    if (playlist && targets.length) void run(window.media.removeFromPlaylist(playlist.id, targets.map((row) => row.key)));
+  async function remove(targets: Row[]) {
+    if (!playlist || !targets.length) return;
+    const { id, name, entries } = playlist;
+    const removing = targets.map((row) => row.key);
+    const places = placesOf(entries, new Set(removing));
+    if (!(await run(window.media.removeFromPlaylist(id, removing)))) return;
+    say(`Removed ${count(places.length)} from ${name}`, async () => {
+      if (await run(window.media.restoreToPlaylist(id, places))) say(`Put ${count(places.length)} back in ${name}`);
+    });
   }
 
   function askToForget(targets: Row[]) {
@@ -146,7 +153,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
         null,
         { label: 'Move up', shortcut: 'Alt+Up', disabled: !canMove, action: () => step(targets, -1) },
         { label: 'Move down', shortcut: 'Alt+Down', disabled: !canMove, action: () => step(targets, 1) },
-        { label: 'Remove from playlist', shortcut: 'Delete', action: () => remove(targets) },
+        { label: 'Remove from playlist', shortcut: 'Delete', action: () => void remove(targets) },
       );
     }
     const canLink = single && !open;
@@ -360,7 +367,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
           onOpen={(row) => void run(window.media.openItem(row.item.id))}
           onFavorite={(row) => void favorite(selection.keys.has(row.key) ? chosen : [row], !row.item.favorite)}
           onMenu={openMenu}
-          onRemove={playlist && (() => remove(chosen))}
+          onRemove={playlist && (() => void remove(chosen))}
           onMove={canMove ? move : undefined}
           onStep={canMove ? (by) => step(chosen, by) : undefined}
         />

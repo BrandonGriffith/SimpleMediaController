@@ -1,4 +1,4 @@
-import type { HistoryEntry, LibraryItem, LibraryState, Playlist } from '../shared/types.ts';
+import type { HistoryEntry, LibraryItem, LibraryState, Playlist, PlaylistEntry, PlaylistPlace } from '../shared/types.ts';
 
 // What each view shows, and how it is written. No React and no window here, so it can be tested alone.
 
@@ -28,10 +28,21 @@ export function playlistIn(state: LibraryState, view: ViewId): Playlist | undefi
   return state.playlists.find((playlist) => playlist.id === id);
 }
 
+// Every playlist needs this, and the sidebar counts them all.
+const itemMaps = new WeakMap<readonly LibraryItem[], Map<number, LibraryItem>>();
+function itemsById(items: readonly LibraryItem[]): Map<number, LibraryItem> {
+  let map = itemMaps.get(items);
+  if (!map) {
+    map = new Map(items.map((item) => [item.id, item]));
+    itemMaps.set(items, map);
+  }
+  return map;
+}
+
 export function rowsIn(state: LibraryState, view: ViewId): Row[] {
   const itemRows = (keep: (item: LibraryItem) => boolean) => state.items.filter(keep).map((item) => ({ key: item.id, item }));
   const entryRows = (entries: readonly (HistoryEntry | { id: number; itemId: number })[]) => {
-    const items = new Map(state.items.map((item) => [item.id, item]));
+    const items = itemsById(state.items);
     return entries.flatMap((entry): Row[] => {
       const item = items.get(entry.itemId);
       if (!item) return [];
@@ -54,6 +65,12 @@ export function rowsIn(state: LibraryState, view: ViewId): Row[] {
       return entryRows(playlistIn(state, view)?.entries ?? []);
   }
 }
+
+const withoutHidden = (rows: readonly Row[], hideUnavailable: boolean) => (hideUnavailable ? rows.filter(isAvailable) : rows);
+
+/** How many rows a view shows before any search. */
+export const countIn = (state: LibraryState, view: ViewId) =>
+  withoutHidden(rowsIn(state, view), state.settings.hideUnavailable).length;
 
 // Search
 
@@ -162,10 +179,9 @@ export function sortRows(rows: readonly Row[], { key, descending }: Sort): Row[]
 export function arrange(rows: readonly Row[], search: string, sort: Sort, hideUnavailable: boolean) {
   const matches = matcher(search);
   const found = search.trim() ? rows.filter((row) => matches(row.item)) : rows;
-  const available = found.filter(isAvailable);
   return {
-    shown: sortRows(hideUnavailable ? available : found, sort),
-    unavailable: found.length - available.length,
+    shown: sortRows(withoutHidden(found, hideUnavailable), sort),
+    unavailable: found.filter((row) => !isAvailable(row)).length,
   };
 }
 
@@ -283,7 +299,11 @@ export function select(
   return { keys, anchor: key, cursor: key };
 }
 
-// Reordering a playlist
+// Changing a playlist
+
+/** Where the chosen entries are in the whole playlist, so a removal can be undone. */
+export const placesOf = (entries: readonly PlaylistEntry[], chosen: ReadonlySet<number>): PlaylistPlace[] =>
+  entries.flatMap(({ id, itemId }, at) => (chosen.has(id) ? [{ itemId, at }] : []));
 
 /**
  * Every entry in its new order after moving some to a gap between the shown ones (0 is before the first).

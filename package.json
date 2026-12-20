@@ -28,6 +28,7 @@
   "scripts": {
     "start": "node scripts/start.mjs",
     "test": "node scripts/test.mjs",
+    "check-app": "node scripts/check-app.mjs",
     "typecheck": "tsc --noEmit"
   }
 }

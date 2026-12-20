@@ -52,7 +52,10 @@ test('looks for programs only in full folder paths', async () => {
   await mkdir(path.join(folder, 'folder', 'thing.exe'), { recursive: true });
   await mkdir(tools);
   await writeFile(path.join(tools, 'thing.exe'), '');
-  const relative = path.relative(process.cwd(), tools);
-  expect(await findOnPath('thing', `.;;${relative};${path.join(folder, 'folder')}`)).toBeNull();
+  expect(await findOnPath('thing', `.;;${path.join(folder, 'folder')}`)).toBeNull();
+  // A real program, but named from the current folder.
+  const relative = path.join('node_modules', 'electron', 'dist');
+  expect(await findOnPath('electron', path.resolve(relative))).not.toBeNull();
+  expect(await findOnPath('electron', relative)).toBeNull();
   expect(await findOnPath('thing', `.;"${tools}"`)).toBe(path.join(tools, 'thing.exe'));
 });

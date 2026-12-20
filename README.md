@@ -14,18 +14,22 @@ Needs Windows and Node.js 22.22 or newer. Playlists need VLC or another player. 
 
 ```
 npm ci
+node node_modules/electron/install.js
 npm start
 ```
 
 After that, you can also double-click `Start Simple Media Controller.bat`.
 
-Install scripts are turned off in `.npmrc`, so `npm ci` doesn't fetch Electron's program file. PLAN.md explains how that download is handled.
+Install scripts are turned off in `.npmrc`, so `npm ci` doesn't fetch Electron's program file. The second line does: it downloads that file from Electron's official releases and checks it against the checksums in the package. The app never downloads it by itself. If it is missing or another version, starting stops with a message. [PLAN.md](PLAN.md) lists the extra checks made on the author's PC.
 
 | Command | What it does |
 |---|---|
 | `npm start` | Builds and opens the app |
 | `npm test` | Runs the tests inside Electron, with made-up files |
+| `npm run check-app` | Opens the real app with made-up files in a temporary folder and uses it like a person would. Takes about a minute, and no player opens |
 | `npm run typecheck` | Checks the types |
+
+GitHub runs the last three on every pull request.
 
 ## Your data
 
