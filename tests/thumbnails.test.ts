@@ -106,6 +106,13 @@ describe.skipIf(!ffmpeg)('with ffmpeg', () => {
     expect((await readdir(cache)).sort()).toEqual(['33-5.jpg', 'notes.txt']);
   });
 
+  test('deletes pictures of items that no longer exist, but not of newer ones', async () => {
+    await mkdir(cache, { recursive: true });
+    for (const name of ['1-5.jpg', '2-5.jpg', '3-5.jpg', '9-5.jpg']) await writeFile(path.join(cache, name), 'x');
+    await thumbnails.keepOnly([1, 3, 4]);
+    expect((await readdir(cache)).sort()).toEqual(['1-5.jpg', '3-5.jpg', '9-5.jpg']);
+  });
+
   test('handles many requests at once, also for the same item', async () => {
     const file = path.join(media, 'song.mp3');
     await writeFile(file, 'x');

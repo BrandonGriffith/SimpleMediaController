@@ -11,6 +11,7 @@ import { makeUpdate, remember, type FullState, type SentState } from '../shared/
 import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy } from './database.ts';
 import { Library, type DeletedPlaylist, type ForgottenItems, type HistoryLine } from './library.ts';
 import { openWith } from './open-with.ts';
+import { pathOf } from './address.ts';
 import { Profiles } from './profiles.ts';
 import { Thumbnails } from './thumbnails.ts';
 import { findVlc, playPlaylist, shuffled } from './vlc.ts';
@@ -484,6 +485,7 @@ async function openProfile(info: ProfileInfo, backUpAfterScan = true): Promise<v
   };
   library.onProgress = announceSoon;
   library.onForgotten = (ids) => void thumbnails.forget(ids);
+  void thumbnails.keepOnly(library.itemIds());
   open = profile;
   notice = opened.notice;
   profiles.setLast(info.id);
@@ -602,7 +604,8 @@ async function servePicture(name: string): Promise<Response> {
 /** Serves the built page from disk, so it never travels over the network. */
 function servePage() {
   protocol.handle('app', async (request) => {
-    const address = decodeURIComponent(new URL(request.url).pathname);
+    const address = pathOf(request.url);
+    if (address === null) return new Response(null, { status: 400 });
     if (address.startsWith('/thumb/')) return servePicture(address.slice('/thumb/'.length));
     const file = path.join(pageFolder, address);
     const relative = path.relative(pageFolder, file);
@@ -710,6 +713,10 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow?.focus();
   });
   app.on('window-all-closed', () => app.quit());
+  // The page never embeds other pages, so nothing may be embedded, whatever is asked.
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-attach-webview', (event) => event.preventDefault());
+  });
   // Not awaited: Electron only becomes ready once this file has finished running.
   app
     .whenReady()
@@ -729,7 +736,9 @@ if (!app.requestSingleInstanceLock()) {
         tryBackUp(open);
         open.db.close();
       });
+      // The page needs no camera, notifications or the like, so it can't ask for them or find out about them.
       session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
+      session.defaultSession.setPermissionCheckHandler(() => false);
       servePage();
       await openWindow();
       setInterval(() => {

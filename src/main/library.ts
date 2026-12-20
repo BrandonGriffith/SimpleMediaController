@@ -610,8 +610,10 @@ export class Library {
     });
   }
 
-  /** Permanently forgets items that are gone, with their favorites, playlist places and history. All or none. */
-  /** Answers everything that was remembered about them, for restoreForgotten. */
+  /**
+   * Forgets items that are gone, with their favorites, playlist places and history. All or none.
+   * Answers everything that was remembered about them, for restoreForgotten.
+   */
   forgetItems(itemIds: number[]): ForgottenItems {
     const ids = [...new Set(checkIds(itemIds))];
     return transaction(this.db, () => {
@@ -667,6 +669,11 @@ export class Library {
       const now = this.db.prepare('SELECT id, item_id, opened_at, play FROM history').all() as unknown as HistoryLine[];
       this.rewriteHistory([[...now, ...saved.history].sort((a, b) => a.id - b.id)]);
     });
+  }
+
+  /** Every item's number, including items that are gone. */
+  itemIds(): number[] {
+    return (this.db.prepare('SELECT id FROM items').all() as { id: number }[]).map((row) => row.id);
   }
 
   /** Gives everything remembered about an unavailable item to one that is available. */

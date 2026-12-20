@@ -60,6 +60,17 @@ export class Thumbnails {
     await Promise.all(ids.map((id) => this.removeOlder(id, '')));
   }
 
+  /**
+   * Deletes pictures of items that no longer exist, such as ones forgotten just before the app was closed.
+   * Items are numbered upwards, so pictures of items newer than the list are kept.
+   */
+  async keepOnly(itemIds: readonly number[]): Promise<void> {
+    const known = new Set(itemIds);
+    const newest = Math.max(0, ...itemIds);
+    const saved = await this.pictures();
+    await this.forget([...saved.keys()].filter((id) => id <= newest && !known.has(id)));
+  }
+
   private pictures(): Promise<Map<number, Set<string>>> {
     this.saved ??= readdir(this.folder).then(
       (names) => {
