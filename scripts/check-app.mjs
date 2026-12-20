@@ -257,7 +257,14 @@ async function checkAfterRestart() {
   check('the page has no errors after restarting', app.problems.length === 0, app.problems);
 
   // The error screen. Searching breaks on purpose, until the page is loaded again.
-  await app.run('String.prototype.normalize = () => { throw new Error("made up"); }');
+  // Only the searched word breaks, so a library update just before it can't show the error early.
+  await app.run(`{
+    const normalize = String.prototype.normalize;
+    String.prototype.normalize = function (...form) {
+      if (String(this) === 'many') throw new Error('made up');
+      return normalize.apply(this, form);
+    };
+  }`);
   await app.click(`document.querySelector('input[type=search]')`);
   await app.send('Input.insertText', { text: 'many' });
   const broken = await app.until(() => app.run(`Boolean(document.querySelector('.broken[role=alert]'))`), 3000);
