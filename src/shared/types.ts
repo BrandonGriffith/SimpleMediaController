@@ -103,6 +103,8 @@ export interface LibraryState {
   unreadable: FileList;
   settings: Settings;
   scanning: boolean;
+  /** Goes up whenever items without a picture may have one now, such as a cover put in their folder. */
+  picturesRound: number;
   /** Something the user should know, such as a restored backup. */
   notice: string | null;
 }
@@ -119,6 +121,12 @@ export type UndoResult = { ok: true; undo: number } | { ok: false; message: stri
 export type ActionResult = { ok: true } | { ok: false; message: string };
 export type CreateResult = { ok: true; id: number } | { ok: false; message: string };
 /** saved is null when the user changed their mind. left counts songs or videos that couldn't be reached. */
+/** left counts songs or videos that couldn't be reached, and were left out. */
+export type PlayResult = { ok: true; left: number } | { ok: false; message: string };
+/** undo is 0 when nothing was added. skipped counts items that were already in the playlist. */
+export type AddResult = { ok: true; undo: number; added: number; skipped: number } | { ok: false; message: string };
+/** id is null when the user changed their mind. missing counts lines that aren't in the library. */
+export type ImportResult = { ok: true; id: number | null; added: number; missing: number } | { ok: false; message: string };
 export type SaveResult = { ok: true; saved: number | null; left: number } | { ok: false; message: string };
 
 /**
@@ -144,7 +152,7 @@ export interface AppApi {
   openWith(itemId: number): Promise<ActionResult>;
   showInFolder(itemId: number): Promise<ActionResult>;
   /** Sends the items to the player in this order, or shuffled, leaving out any that can't be reached. */
-  playList(itemIds: number[], shuffle: boolean): Promise<ActionResult>;
+  playList(itemIds: number[], shuffle: boolean): Promise<PlayResult>;
 
   setFavorite(itemIds: number[], favorite: boolean): Promise<ActionResult>;
 
@@ -155,7 +163,10 @@ export interface AppApi {
   dragFiles(itemIds: number[]): Promise<ActionResult>;
   renamePlaylist(playlistId: number, name: string): Promise<ActionResult>;
   deletePlaylist(playlistId: number): Promise<UndoResult>;
-  addToPlaylist(playlistId: number, itemIds: number[]): Promise<ActionResult>;
+  /** Makes a playlist from an .m3u or .m3u8 file the user chooses, of the songs and videos in the library. */
+  importPlaylistFile(): Promise<ImportResult>;
+  /** Items already in the playlist are left out. */
+  addToPlaylist(playlistId: number, itemIds: number[]): Promise<AddResult>;
   removeFromPlaylist(playlistId: number, entryIds: number[]): Promise<ActionResult>;
   /** Undoes a removal. Each place is where the item was in the list before anything was removed. */
   restoreToPlaylist(playlistId: number, places: PlaylistPlace[]): Promise<ActionResult>;

@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
 import { isMediaName, isSkippedFolder, isUnsupportedName } from './scan.ts';
+import { isCoverName } from './thumbnails.ts';
 
 const SETTLED_MS = 60_000;
 
@@ -38,6 +39,9 @@ export class FolderWatcher {
   private readonly checks: NodeJS.Timeout;
   private checking = false;
   private closed = false;
+  /** A cover picture came, changed or went. Called once things are quiet again. */
+  onPicture: (() => void) | null = null;
+  private pictureTimer: NodeJS.Timeout | undefined;
 
   constructor(onChange: (folderId: number) => void, quietMs = 1500, longestWaitMs = 10_000, checkMs = 5000) {
     this.onChange = onChange;
@@ -63,6 +67,7 @@ export class FolderWatcher {
   async close(): Promise<void> {
     this.closed = true;
     clearInterval(this.checks);
+    clearTimeout(this.pictureTimer);
     for (const [id, entry] of this.watched) this.drop(id, entry);
     for (const id of [...this.pending.keys()]) this.forget(id);
     await Promise.all(this.stopping);
@@ -106,6 +111,7 @@ export class FolderWatcher {
       // The folder itself is gone, and the watcher would hold on to the one above it.
       if (event === 'unlinkDir' && path.relative(folder, changed) === '') this.drop(id, entry);
       if (event === 'addDir' || event === 'unlinkDir' || isMediaName(changed) || isUnsupportedName(changed)) this.changed(id);
+      else if (isCoverName(changed)) this.pictureChanged();
     });
     entry.watcher.on('error', (error) => {
       if (this.watched.get(id) !== entry || isOnlyInside(folder, error)) return;
@@ -136,6 +142,12 @@ export class FolderWatcher {
       this.onChange(id);
     }, wait);
     this.pending.set(id, { since, timer });
+  }
+
+  private pictureChanged(): void {
+    clearTimeout(this.pictureTimer);
+    // A picture being copied in is written in several steps.
+    this.pictureTimer = setTimeout(() => !this.closed && this.onPicture?.(), this.quietMs);
   }
 
   private forget(id: number): void {

@@ -4,7 +4,7 @@ import { useApp } from './app-context.ts';
 import { Icon, type IconName } from './Icons.tsx';
 import { checkForChanges } from './pictures.ts';
 import { withUndo } from './undo.ts';
-import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
+import { askForNewPlaylist, importPlaylist, playlistMenu } from './playlists.tsx';
 import { profileMenu } from './profiles.tsx';
 import { SettingsDialog } from './SettingsDialog.tsx';
 import { count, countIn, folderName, VIEW_TITLES, type ViewId } from './view.ts';
@@ -84,7 +84,24 @@ export function Sidebar({ view }: { view: ViewId }) {
           <section aria-labelledby="playlists-title">
             <header>
               <h2 id="playlists-title">Playlists</h2>
-              <button className="plain" aria-label="New playlist" title="New playlist" onClick={() => askForNewPlaylist(app)}>
+              <button
+                className="plain"
+                aria-label="New playlist"
+                title="New playlist"
+                aria-haspopup="menu"
+                onClick={(event) => {
+                  const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                  showMenu({
+                    label: 'Playlists',
+                    entries: [
+                      { label: 'New playlist…', action: () => askForNewPlaylist(app) },
+                      { label: 'Import playlist file…', action: () => void importPlaylist(app) },
+                    ],
+                    x: left,
+                    y: bottom,
+                  });
+                }}
+              >
                 <Icon name="plus" />
               </button>
             </header>

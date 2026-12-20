@@ -4,6 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -11,6 +12,7 @@ const base = mkdtempSync(path.join(os.tmpdir(), 'smc-check-'));
 const data = path.join(base, 'data');
 const savedList = path.join(base, 'saved.m3u8');
 const draggedList = path.join(base, 'dragged.json');
+const importList = path.join(base, 'old list.m3u');
 /** The first profile's library. */
 const libraryFile = path.join(data, 'profiles', '1', 'library.db');
 const small = path.join(base, 'small');
@@ -56,6 +58,7 @@ async function launch(folder) {
       SMC_TEST_FOLDER: folder,
       // Where "Save as playlist file" writes, as there is no save window to answer.
       SMC_TEST_SAVE_TO: savedList,
+      SMC_TEST_IMPORT_FROM: importList,
       // Which files would have been dragged out, as no mouse button can be held down.
       SMC_TEST_DRAG_TO: draggedList,
       // Looks for drives, and whether today's backup is due, every two seconds.
@@ -126,7 +129,10 @@ async function launch(folder) {
     },
     async click(find) {
       const place = await run(`(() => {
-        const box = (${find})?.getBoundingClientRect();
+        const target = ${find};
+        // A real mouse can only click what is in sight.
+        target?.scrollIntoView({ block: 'nearest' });
+        const box = target?.getBoundingClientRect();
         return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       })()`);
       if (!place) throw new Error(`Not on screen: ${find}`);
@@ -257,6 +263,27 @@ async function checkSmallLibrary() {
   check('the total time is shown', /^4 items, 1 min$/.test(info), info);
   const twin = await app.run(`window.media.createPlaylist(' MIX ', [])`);
   check('two playlists can’t have one name', !twin.ok && twin.message.includes('already a playlist called “Mix”'), twin);
+
+  // Adding what is already in a playlist, and playing what can't be reached
+  const again = await app.run(`window.media.addToPlaylist(${mix.id}, [${ids[0]}, ${ids[0]}])`);
+  check('adding songs already in a playlist leaves them out', again.ok && again.added === 0 && again.skipped === 2 && (await order()) === ids.join(), again);
+  const partly = await app.run(`window.media.playList([${ids[0]}, 987654321], false)`);
+  check('playing says how many files were left out', partly.ok && partly.left === 1, partly);
+
+  // Importing a playlist file: a relative path, a file address, and a file that isn't in the library
+  writeFileSync(importList, ['#EXTM3U', 'small\\song 2.wav', pathToFileURL(path.join(small, 'song 3.wav')).href, 'C:\\nowhere\\gone.mp3', ''].join('\r\n'));
+  await app.click(`document.querySelector('[aria-label="New playlist"]')`);
+  const newMenu = await app.run(`[...document.querySelectorAll('[role=menuitem]')].map((each) => each.textContent.trim()).join('|')`);
+  await app.click(button('Import playlist file'));
+  await app.until(async () => (await app.state()).playlists.length === 2, 3000);
+  const imported = (await app.state()).playlists.find((each) => each.name === 'old list');
+  const importSaid = await app.until(() => app.run(`document.body.textContent.includes('Imported 2 items. 1 line isn’t in the library')`), 3000);
+  check('a playlist file can be imported', newMenu === 'New playlist…|Import playlist file…' && importSaid &&
+    imported?.entries.map((entry) => entry.itemId).join() === [ids[1], ids[2]].join(), { newMenu, importSaid, imported });
+  check('an imported playlist is opened', await app.run(`Boolean(document.querySelector('[aria-current=page]')?.textContent.includes('old list'))`));
+  const addAll = await app.run(`Boolean(${button('Add all to playlist')})`);
+  check('everything shown can be added to a playlist at once', addAll);
+  await app.click(sidebar('Mix'));
 
   // F5 looks for changes, and doesn't reload the page
   await app.run(`window.stayed = true; window.media.onStateChanged((update) => JSON.stringify(update).includes('"scanning":true') && (window.scanned = true))`);
@@ -438,7 +465,7 @@ async function checkProfiles(app) {
   await app.until(async () => !(await app.state()).playlists.some((playlist) => playlist.name === 'Oops'));
   const restored = await app.state();
   check('a backup can be restored from Settings', oops.ok && restored.profile?.name === 'Mine' &&
-    restored.playlists.map((playlist) => playlist.name).join() === 'Mix', restored.playlists);
+    restored.playlists.map((playlist) => playlist.name).join() === 'Mix,old list', restored.playlists);
   await app.click(button('Undo'));
   const unrestored = await app.until(async () => (await app.state()).playlists.some((playlist) => playlist.name === 'Oops'));
   check('restoring a backup can be undone', unrestored && (await app.state()).profile?.name === 'Mine', (await app.state()).playlists);

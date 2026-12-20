@@ -740,6 +740,30 @@ test('a deleted playlist comes back as it was, under its old number if it is fre
   expect(library.restorePlaylist({ ...again, itemIds: [...before, 999] })).toBeGreaterThan(putBack);
 });
 
+test('adding to a playlist can leave out what is already in it, and say what was added', async () => {
+  const { playlist, two } = await organized();
+  const one = find('one')!.id;
+  const before = itemsIn(playlist);
+  const { entryIds, skipped } = library.addToPlaylist(playlist, [one, two, one], true);
+  expect(skipped).toBe(before.includes(one) ? 3 : 2);
+  expect(itemsIn(playlist)).toEqual(before.includes(one) ? before : [...before, one]);
+  library.removeFromPlaylist(playlist, entryIds);
+  expect(itemsIn(playlist)).toEqual(before);
+  // Without it, as when making a playlist, everything is added.
+  expect(library.addToPlaylist(playlist, [two]).entryIds).toHaveLength(1);
+});
+
+test('finds the items at paths from a playlist file, and a free name for it', async () => {
+  const { playlist } = await organized();
+  const one = find('one')!;
+  const [folder] = library.folders();
+  const there = path.join(folder!.path, one.fileName);
+  expect(library.itemsAtPaths([there.toUpperCase(), path.join(folder!.path, 'nothing.mp3')])).toEqual([one.id, null]);
+  const name = library.playlists().find((each) => each.id === playlist)!.name;
+  expect(library.freePlaylistName('Brand new')).toBe('Brand new');
+  expect(library.freePlaylistName(name.toUpperCase())).toBe(`${name.toUpperCase()} 2`);
+});
+
 test('single lines can be removed from the history and put back, with what was opened since kept', async () => {
   const { two } = await organized();
   const one = find('one')!.id;

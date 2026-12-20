@@ -22,7 +22,7 @@ test('search also looks at the names of the folders a file is in', () => {
 
 const library = (more: Partial<LibraryState> = {}): LibraryState => ({
   profile: { id: 1, name: 'Mine' }, profiles: [{ id: 1, name: 'Mine' }],
-  folders: [], items: [], playlists: [], history: [], olderHistory: false, scanning: false, notice: null, unsupported: { count: 0, paths: [] }, unreadable: { count: 0, paths: [] },
+  folders: [], items: [], playlists: [], history: [], olderHistory: false, scanning: false, picturesRound: 0, notice: null, unsupported: { count: 0, paths: [] }, unreadable: { count: 0, paths: [] },
   settings: { hideUnavailable: false, theme: 'dark', playerPath: null }, ...more,
 });
 const rows = (...items: LibraryItem[]): Row[] => items.map((each) => ({ key: each.id, item: each }));
