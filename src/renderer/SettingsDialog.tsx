@@ -1,7 +1,6 @@
 import type { Theme } from '../shared/types.ts';
 import { useApp } from './app-context.ts';
 import { Dialog } from './Dialog.tsx';
-import { RestoreDialog } from './RestoreDialog.tsx';
 
 const THEMES: [Theme, string][] = [['dark', 'Dark'], ['light', 'Light'], ['system', 'Same as Windows']];
 const KEYS: [string, string][] = [
@@ -23,7 +22,7 @@ const KEYS: [string, string][] = [
 ];
 
 export function SettingsDialog() {
-  const { state: { settings }, run, closeDialog, showDialog } = useApp();
+  const { state: { settings }, run, closeDialog } = useApp();
   return (
     <Dialog
       wide
@@ -70,15 +69,6 @@ export function SettingsDialog() {
           )}
         </div>
         <p className="hint">Used for Play and Shuffle. Opening one file uses the program Windows normally uses for it.</p>
-      </section>
-
-      <section>
-        <h3>Backups</h3>
-        <p>This profile is backed up each day it is used, and the last 14 are kept.</p>
-        <div className="buttons">
-          <button type="button" onClick={() => showDialog(<RestoreDialog />)}>Restore a backup…</button>
-        </div>
-        <p className="hint">Use one to go back to how this profile was on an earlier day.</p>
       </section>
 
       <section>

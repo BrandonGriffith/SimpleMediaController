@@ -173,6 +173,8 @@ describe('remembered choices', () => {
   test('come back as they were saved', () => {
     const options = readOptions(null);
     options.layout = 'grid';
+    expect(readOptions(JSON.stringify({ layout: 'big' })).layout).toBe('big');
+    expect(readOptions(JSON.stringify({ layout: 'huge' })).layout).toBe('list');
     options.sorts.history = { key: 'size', descending: false };
     expect(readOptions(JSON.stringify(options))).toEqual(options);
   });

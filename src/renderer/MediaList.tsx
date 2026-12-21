@@ -11,6 +11,8 @@ const GAP = 12;
 const SIDE = 12;
 const TOP = 6;
 const SMALLEST_TILE = 150;
+/** Big pictures are twice the size. */
+const SMALLEST_BIG_TILE = 2 * SMALLEST_TILE;
 
 const DRAG_DISTANCE = 5;
 const SCROLL_EDGE = 48;
@@ -51,7 +53,8 @@ interface Drop {
 export function MediaList(props: MediaListProps) {
   const { scroller, label, rows, layout, wide, resetKey, headingOf, whenOf, selection, onSelection, onMove } = props;
   const [width, setWidth] = useState(0);
-  const tile = layout === 'grid';
+  const tile = layout !== 'list';
+  const smallest = layout === 'big' ? SMALLEST_BIG_TILE : SMALLEST_TILE;
 
   useLayoutEffect(() => {
     const element = scroller.current!;
@@ -63,7 +66,7 @@ export function MediaList(props: MediaListProps) {
   }, [scroller]);
 
   const space = Math.max(0, width - 2 * SIDE);
-  const columns = tile ? Math.max(1, Math.floor((space + GAP) / (SMALLEST_TILE + GAP))) : 1;
+  const columns = tile ? Math.max(1, Math.floor((space + GAP) / (smallest + GAP))) : 1;
   const tileWidth = (space - GAP * (columns - 1)) / columns;
   const lineHeight = tile ? Math.round(tileWidth * (wide ? 9 / 16 : 1)) + CAPTION + GAP : ROW;
 

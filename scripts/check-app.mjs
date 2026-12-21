@@ -1,7 +1,7 @@
 // Opens the real app with made-up files and uses it like a person would.
 // Nothing here touches the real library: everything is in a temporary folder.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -14,7 +14,8 @@ const savedList = path.join(base, 'saved.m3u8');
 const draggedList = path.join(base, 'dragged.json');
 const importList = path.join(base, 'old list.m3u');
 /** The first profile's library. */
-const libraryFile = path.join(data, 'profiles', '1', 'library.db');
+// Each profile's folder is named after it.
+const libraryFile = path.join(data, 'profiles', 'Mine', 'library.db');
 const small = path.join(base, 'small');
 const large = path.join(base, 'large');
 const PORT = 9377;
@@ -61,7 +62,7 @@ async function launch(folder) {
       SMC_TEST_IMPORT_FROM: importList,
       // Which files would have been dragged out, as no mouse button can be held down.
       SMC_TEST_DRAG_TO: draggedList,
-      // Looks for drives, and whether today's backup is due, every two seconds.
+      // Looks for drives every two seconds.
       SMC_TEST_CHECK_MS: '2000',
       // Ends at once, so no player opens.
       SMC_TEST_PLAYER: path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'where.exe'),
@@ -434,11 +435,19 @@ async function checkProfiles(app) {
   let other = await app.state();
   check('a new profile starts empty', created.ok && other.profile.name === 'Other' &&
     [other.folders, other.items, other.playlists, other.history].every((list) => list.length === 0), other);
+  check('a new profile’s folder has its name', existsSync(path.join(data, 'profiles', 'Other', 'profile.json')));
   // Pictures instead of a list, so this profile has options of its own saved in the window.
   await app.click(`document.querySelector('[aria-label=Pictures]')`);
   await app.run('window.media.addFolder()');
   await app.until(async () => !(await app.state()).scanning && (await app.state()).items.length > 0);
   other = await app.state();
+  const tileWidth = () => app.run(`document.querySelector('.tile')?.getBoundingClientRect().width ?? 0`);
+  await app.until(async () => (await tileWidth()) > 0);
+  const small = await tileWidth();
+  await app.click(`document.querySelector('[aria-label="Big pictures"]')`);
+  await app.until(async () => (await tileWidth()) > small * 1.5);
+  const big = await tileWidth();
+  check('big pictures are about twice the size of pictures', small >= 150 && big >= 300 && big > small * 1.5, { small, big });
   check('the same folder in another profile has none of the first one’s favorites, playlists or history',
     other.items.length > 0 && other.items.every((item) => !item.favorite) && other.playlists.length === 0 && other.history.length === 0, other);
 
@@ -449,39 +458,16 @@ async function checkProfiles(app) {
   check('switching back shows the first profile as it was', back.playlists[0]?.name === 'Mix' &&
     back.items.filter((item) => item.favorite).length === mine.items.filter((item) => item.favorite).length && back.history.length === mine.history.length,
     { now: back.playlists, favorites: back.items.filter((item) => item.favorite).length });
+  check('the first profile’s folder is named after it, as the check of its library file needs', existsSync(libraryFile));
   check('each profile keeps its own list or pictures choice',
     (await app.run(`document.querySelector('[aria-label=List]')?.getAttribute('aria-pressed')`)) === 'true');
 
   check('the window title names the profile', (await app.run('document.title')) === 'Mine – Simple Media Controller');
 
-  // A mistake, undone with the backup made when Mine was opened again, once its scan is done.
-  await app.until(async () => !(await app.state()).scanning);
-  await wait(300);
-  const oops = await app.run(`window.media.createPlaylist('Oops', [])`);
-  await app.click(`document.querySelector('.nav-item.settings')`);
-  await app.click(button('Restore a backup'));
-  await app.until(() => app.run(`Boolean(document.querySelector('dialog input[name=backup]'))`));
-  await app.click(`document.querySelector('dialog button.danger')`);
-  await app.until(async () => !(await app.state()).playlists.some((playlist) => playlist.name === 'Oops'));
-  const restored = await app.state();
-  check('a backup can be restored from Settings', oops.ok && restored.profile?.name === 'Mine' &&
-    restored.playlists.map((playlist) => playlist.name).join() === 'Mix,old list', restored.playlists);
-  await app.click(button('Undo'));
-  const unrestored = await app.until(async () => (await app.state()).playlists.some((playlist) => playlist.name === 'Oops'));
-  check('restoring a backup can be undone', unrestored && (await app.state()).profile?.name === 'Mine', (await app.state()).playlists);
-
-  // The app may be left open for days: each day still gets its backup.
-  await app.until(async () => !(await app.state()).scanning);
-  const today = new Date();
-  const day = [today.getFullYear(), today.getMonth() + 1, today.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-  const todays = path.join(data, 'backups', String(mine.profile.id), `library ${day}.db`);
-  rmSync(todays, { force: true });
-  check('a day’s backup is made while the app stays open', await app.until(() => existsSync(todays), 8000));
-
   // As if a newer version of the app had saved it.
   const otherId = other.profile.id;
-  const otherFolder = path.join(data, 'profiles', String(otherId));
-  const hadFiles = existsSync(path.join(otherFolder, 'library.db')) && existsSync(path.join(data, 'backups', String(otherId)));
+  let otherFolder = path.join(data, 'profiles', 'Other');
+  const hadFiles = existsSync(path.join(otherFolder, 'library.db'));
   const newer = new DatabaseSync(path.join(otherFolder, 'library.db'));
   newer.exec('PRAGMA user_version = 99');
   newer.close();
@@ -492,8 +478,16 @@ async function checkProfiles(app) {
 
   // Deleting the open profile goes to the last one used, here one that can't be opened.
   await app.run(`window.media.renameProfile(${otherId}, 'Broken')`);
+  check('renaming a profile renames its folder', existsSync(path.join(data, 'profiles', 'Broken', 'library.db')) && !existsSync(otherFolder));
+  otherFolder = path.join(data, 'profiles', 'Broken');
   await app.run(`window.media.createProfile('Spare')`);
   await app.until(async () => (await app.state()).profile?.name === 'Spare');
+  // The open one too: it is closed for a moment while its folder is renamed, then opened again.
+  const renamed = await app.run(`window.media.renameProfile(${(await app.state()).profile.id}, 'Spare: room')`);
+  await app.until(async () => (await app.state()).profile?.name === 'Spare: room');
+  check('the open profile can be renamed, folder and all, and stays open', renamed.ok &&
+    existsSync(path.join(data, 'profiles', 'Spare_ room', 'library.db')) && !existsSync(path.join(data, 'profiles', 'Spare')) &&
+    (await app.state()).profile?.name === 'Spare: room', { renamed, folders: readdirSync(path.join(data, 'profiles')) });
   const index = path.join(data, 'profiles.json');
   writeFileSync(index, JSON.stringify({ ...JSON.parse(readFileSync(index, 'utf8')), last: otherId }));
   await app.click(`document.querySelector('.nav-item.profile')`);
@@ -511,7 +505,7 @@ async function checkProfiles(app) {
   await app.until(async () => (await app.state()).profiles.length === 1);
   const keys = await app.run('Object.keys(localStorage)');
   check('a profile that can’t be opened can be deleted, leaving nothing behind', hadFiles && !existsSync(otherFolder) &&
-    !existsSync(path.join(data, 'backups', String(otherId))) && !keys.includes(`view-options:${otherId}`), { left: existsSync(otherFolder), keys });
+    !keys.includes(`view-options:${otherId}`), { left: existsSync(otherFolder), keys });
 
   await app.click(button('Mine'));
   await app.until(async () => (await app.state()).profile?.name === 'Mine');

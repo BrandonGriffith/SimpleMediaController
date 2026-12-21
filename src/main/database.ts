@@ -1,10 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, copyFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { BackupInfo } from '../shared/types.ts';
-
-const KEEP_BACKUPS = 14;
-const BACKUP_NAME = /^library \d{4}-\d{2}-\d{2}\.db$/;
 
 const SCHEMA = `
   -- Numbers are never reused, so a saved picture can't turn up on a later item.
@@ -131,89 +127,6 @@ function openChecked(file: string, create = false): DatabaseSync {
   }
 }
 
-function listBackups(backupFolder: string): string[] {
-  if (!existsSync(backupFolder)) return [];
-  return readdirSync(backupFolder).filter((name) => BACKUP_NAME.test(name)).sort().reverse();
-}
-
-/** Copies the newest good backup into place. Returns its date, or null if there is none. */
-function restoreNewest(file: string, backupFolder: string): string | null {
-  for (const name of listBackups(backupFolder)) {
-    const copy = `${file}.restoring`;
-    try {
-      copyFileSync(path.join(backupFolder, name), copy);
-      openChecked(copy).close();
-      renameSync(copy, file);
-      return name.slice('library '.length, -'.db'.length);
-    } catch {
-      rmSync(copy, { force: true });
-    }
-  }
-  return null;
-}
-
-/** Newest first. */
-export function backupsIn(backupFolder: string): BackupInfo[] {
-  return listBackups(backupFolder).map((name) => ({
-    date: name.slice('library '.length, -'.db'.length),
-    savedAt: statSync(path.join(backupFolder, name)).mtimeMs,
-  }));
-}
-
-/** The backup of that day. The date comes from the page, so it is checked before it becomes part of a path. */
-export function backupFile(backupFolder: string, date: unknown): string {
-  const name = `library ${date}.db`;
-  if (typeof date !== 'string' || !BACKUP_NAME.test(name) || !existsSync(path.join(backupFolder, name))) {
-    throw new Error('That backup no longer exists.');
-  }
-  return path.join(backupFolder, name);
-}
-
-/** The library's items, and the highest number one was ever given. Nothing for a file that can't be read. */
-function itemsIn(file: string): { ids: number[]; highest: number } {
-  try {
-    const db = new DatabaseSync(file, { readOnly: true });
-    try {
-      const ids = (db.prepare('SELECT id FROM items').all() as { id: number }[]).map((row) => row.id);
-      const counter = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'items'").get() as { seq: number } | undefined;
-      return { ids, highest: Math.max(counter?.seq ?? 0, ...ids) };
-    } finally {
-      db.close();
-    }
-  } catch {
-    return { ids: [], highest: 0 };
-  }
-}
-
-/**
- * Puts a backup in place of the library, which must be closed. Nothing changes unless the backup is good.
- * Item numbers carry on from the library's, never the backup's, so none is used twice. Answers the items it dropped.
- */
-export function restoreBackup(file: string, backup: string): number[] {
-  const copy = `${file}.restoring`;
-  const before = itemsIn(file);
-  let kept: Set<number>;
-  try {
-    copyFileSync(backup, copy);
-    const db = openChecked(copy);
-    try {
-      kept = new Set((db.prepare('SELECT id FROM items').all() as { id: number }[]).map((row) => row.id));
-      db.prepare("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = 'items'").run(before.highest);
-      db.prepare("INSERT INTO sqlite_sequence (name, seq) SELECT 'items', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'items')")
-        .run(before.highest);
-    } finally {
-      db.close();
-    }
-  } catch (error) {
-    rmSync(copy, { force: true });
-    throw new Error(`That backup can’t be used: ${(error as Error).message}`);
-  }
-  // A leftover journal would be applied to the restored file.
-  rmSync(`${file}-journal`, { force: true });
-  renameSync(copy, file);
-  return before.ids.filter((id) => !kept.has(id));
-}
-
 export interface OpenedDatabase {
   db: DatabaseSync;
   notice: string | null;
@@ -225,14 +138,13 @@ function setAside(file: string): void {
   for (const suffix of ['', '-journal']) if (existsSync(file + suffix)) renameSync(file + suffix, aside + suffix);
 }
 
-/** Opens the library. A damaged file is set aside, never overwritten, and the newest good backup is used. */
-export function openDatabase(file: string, backupFolder: string): OpenedDatabase {
+/** Opens the library. A damaged file is set aside, never overwritten, and a new one is started. */
+export function openDatabase(file: string): OpenedDatabase {
   mkdirSync(path.dirname(file), { recursive: true });
   if (!existsSync(file)) {
+    // A journal left without its library would be applied to the new one.
     setAside(file);
-    const date = restoreNewest(file, backupFolder);
-    const notice = date ? `The library file was missing, so the backup from ${date} was restored.` : null;
-    return { db: openChecked(file, !date), notice };
+    return { db: openChecked(file, true), notice: null };
   }
   try {
     return { db: openChecked(file), notice: null };
@@ -240,34 +152,8 @@ export function openDatabase(file: string, backupFolder: string): OpenedDatabase
     if (!isDamage(error)) throw error;
   }
   setAside(file);
-  const date = restoreNewest(file, backupFolder);
-  const notice = date
-    ? `The library file was damaged, so the backup from ${date} was restored. The damaged file was kept.`
-    : 'The library file was damaged and there was no backup, so a new one was started. The damaged file was kept.';
-  return { db: openChecked(file, !date), notice };
-}
-
-/** One backup per day; today's is replaced. An empty library never replaces anything. */
-/** The day as a backup's name has it. */
-export const dayOf = (now: Date) =>
-  [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-
-/** Whether that day's backup was saved. */
-export const hasBackupOf = (backupFolder: string, now = new Date()) => existsSync(path.join(backupFolder, `library ${dayOf(now)}.db`));
-
-/** A copy of the library as it is now, which never leaves a half-written file in its place. */
-export function saveCopy(db: DatabaseSync, target: string): void {
-  mkdirSync(path.dirname(target), { recursive: true });
-  const partial = `${target}.partial`;
-  rmSync(partial, { force: true });
-  db.prepare('VACUUM INTO ?').run(partial);
-  renameSync(partial, target);
-}
-
-export function backUp(db: DatabaseSync, backupFolder: string, now = new Date()): boolean {
-  const { count } = db.prepare('SELECT count(*) AS count FROM folders').get() as { count: number };
-  if (count === 0) return false;
-  saveCopy(db, path.join(backupFolder, `library ${dayOf(now)}.db`));
-  for (const old of listBackups(backupFolder).slice(KEEP_BACKUPS)) rmSync(path.join(backupFolder, old));
-  return true;
+  return {
+    db: openChecked(file, true),
+    notice: 'The library file was damaged, so a new one was started. The damaged file was kept in the profile’s folder.',
+  }
 }

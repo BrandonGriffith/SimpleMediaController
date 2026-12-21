@@ -105,14 +105,8 @@ export interface LibraryState {
   scanning: boolean;
   /** Goes up whenever items without a picture may have one now, such as a cover put in their folder. */
   picturesRound: number;
-  /** Something the user should know, such as a restored backup. */
+  /** Something the user should know, such as a damaged library that was set aside. */
   notice: string | null;
-}
-
-export interface BackupInfo {
-  /** The day it is from, as YYYY-MM-DD. */
-  date: string;
-  savedAt: number;
 }
 
 /** Undo takes the number, while the message that offers it is on screen. */
@@ -197,11 +191,6 @@ export interface AppApi {
   createProfile(name: string): Promise<ActionResult>;
   switchProfile(profileId: number): Promise<ActionResult>;
   renameProfile(profileId: number, name: string): Promise<ActionResult>;
-  /** Permanently deletes the profile's library, settings, pictures and backups. The media files are not touched. */
+  /** Permanently deletes the profile's folder: its library, settings and pictures. The media files are not touched. */
   deleteProfile(profileId: number): Promise<ActionResult>;
-  /** The open profile's backups, newest first. */
-  listBackups(): Promise<BackupInfo[]>;
-  /** Replaces the open profile's library with its backup from that day. */
-  /** Can be undone, unless the profile could not be opened again afterwards. */
-  restoreBackup(date: string): Promise<UndoResult | ActionResult>;
 }

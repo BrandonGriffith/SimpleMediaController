@@ -238,7 +238,8 @@ export function arrange(rows: readonly Row[], search: string, sort: Sort, hideUn
 
 // Remembered choices
 
-export type Layout = 'list' | 'grid';
+/** Big is pictures twice the size. */
+export type Layout = 'list' | 'grid' | 'big';
 export interface Options {
   layout: Layout;
   sorts: Record<SortGroup, Sort>;
@@ -257,7 +258,7 @@ export function readOptions(saved: string | null): Options {
   };
   try {
     const found = JSON.parse(saved ?? 'null') as Partial<Options> | null;
-    if (found?.layout === 'grid') options.layout = 'grid';
+    if (found?.layout === 'grid' || found?.layout === 'big') options.layout = found.layout;
     for (const group of Object.keys(options.sorts) as SortGroup[]) {
       const sort = found?.sorts?.[group];
       if (sort && sortKeys(group).includes(sort.key)) {

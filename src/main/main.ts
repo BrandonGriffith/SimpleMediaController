@@ -1,4 +1,3 @@
-import { rmSync } from 'node:fs';
 import { access, readFile, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +7,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, ne
 import type { ActionResult, AddResult, CreateResult, ImportResult, PlayResult, SaveResult, FileList, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
 import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
-import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy } from './database.ts';
+import { openDatabase } from './database.ts';
 import { Library, type DeletedPlaylist, type ForgottenItems, type HistoryLine, type RemovedHistory } from './library.ts';
 import { openWith } from './open-with.ts';
 import { pathOf } from './address.ts';
@@ -19,18 +18,15 @@ import { FolderWatcher } from './watch.ts';
 import { readPlace } from './window-place.ts';
 import { zoomFor } from './zoom.ts';
 
-/** How often to look for drives that were plugged in or removed, and whether today's backup is due. */
+/** How often to look for drives that were plugged in or removed. */
 const DRIVE_CHECK_MS = Number(process.env.SMC_DATA_DIR && process.env.SMC_TEST_CHECK_MS) || 20_000;
 const THEMES: readonly Theme[] = ['dark', 'light', 'system'];
 
 const PAGE_URL = 'app://library/index.html';
 const pageFolder = path.join(import.meta.dirname, '../page');
-// Tests set SMC_DATA_DIR, which keeps both the library and its backups away from the real ones.
+// Tests set SMC_DATA_DIR, which keeps the library away from the real one.
 const testData = process.env.SMC_DATA_DIR;
 const dataFolder = testData ?? path.join(os.homedir(), 'SimpleMediaController Data');
-const backupFolder = testData
-  ? path.join(testData, 'backups')
-  : path.join(app.getPath('documents'), 'SimpleMediaController backups');
 app.setPath('userData', path.join(dataFolder, 'window'));
 
 /** A profile's library, and what works on it. Each profile has its own, and only one is open at a time. */
@@ -43,7 +39,7 @@ interface OpenProfile {
 }
 
 let mainWindow: BrowserWindow | null = null;
-const profiles = new Profiles(dataFolder, backupFolder);
+const profiles = new Profiles(dataFolder);
 let profileList: ProfileInfo[] = [];
 let open: OpenProfile | null = null;
 let notice: string | null = null;
@@ -186,28 +182,6 @@ async function checkDrives() {
   } finally {
     checkingDrives = false;
   }
-}
-
-/** A failed backup must not stop the app, but the user should know. */
-function tryBackUp(profile: OpenProfile) {
-  try {
-    backUp(profile.db, profiles.backupsOf(profile.info.id));
-  } catch (error) {
-    backupFailed = { profile, day: new Date().toDateString() };
-    notice = `The library could not be backed up: ${(error as Error).message}`;
-    announce();
-  }
-}
-
-/** So a backup that fails is tried once a day, not every few seconds. */
-let backupFailed: { profile: OpenProfile; day: string } | null = null;
-
-/** The app may be left open for days, and each day should still get its backup. */
-function backUpIfDue() {
-  const profile = open;
-  if (!profile || closing || scans > 0 || hasBackupOf(profiles.backupsOf(profile.info.id))) return;
-  if (backupFailed?.profile === profile && backupFailed.day === new Date().toDateString()) return;
-  tryBackUp(profile);
 }
 
 function handle<Args extends unknown[], Result>(channel: string, action: (...args: Args) => Result | Promise<Result>) {
@@ -593,13 +567,10 @@ function changeProfiles(work: () => unknown): Promise<ActionResult> {
   return result;
 }
 
-/**
- * Opens the new library before the open one is closed, so a profile that can't be opened leaves the user where they were.
- * After a restore, the scan doesn't back up: today's backup may be the one that was restored, or the one to go back to.
- */
-async function openProfile(info: ProfileInfo, backUpAfterScan = true): Promise<void> {
+/** Opens the new library before the open one is closed, so a profile that can't be opened leaves the user where they were. */
+async function openProfile(info: ProfileInfo): Promise<void> {
   const folder = profiles.folderOf(info.id);
-  const opened = openDatabase(path.join(folder, 'library.db'), profiles.backupsOf(info.id));
+  const opened = openDatabase(path.join(folder, 'library.db'));
   await closeProfile();
   const library = new Library(opened.db);
   const thumbnails = new Thumbnails(path.join(folder, 'thumbnails'));
@@ -623,18 +594,18 @@ async function openProfile(info: ProfileInfo, backUpAfterScan = true): Promise<v
   profiles.setLast(info.id);
   nativeTheme.themeSource = currentTheme();
   announce();
-  void scanning(profile, () => library.rescan()).then(() => backUpAfterScan && open === profile && tryBackUp(profile));
+  void scanning(profile, () => library.rescan());
 }
 
 /** For when there is nowhere to go back to: the page then asks for a profile and shows why. */
-async function openOrExplain(info: ProfileInfo, backUpAfterScan = true): Promise<void> {
-  await openProfile(info, backUpAfterScan).catch((error: Error) => {
+async function openOrExplain(info: ProfileInfo): Promise<void> {
+  await openProfile(info).catch((error: Error) => {
     notice = `The profile “${info.name}” could not be opened: ${error.message}`;
   });
 }
 
 /** Stops everything working on the profile before its library is closed. */
-async function closeProfile(backUpFirst = true): Promise<void> {
+async function closeProfile(): Promise<void> {
   const profile = open;
   if (!profile) return;
   open = null;
@@ -643,7 +614,6 @@ async function closeProfile(backUpFirst = true): Promise<void> {
   await profile.library.close();
   await dropUndo(profile);
   await profile.thumbnails.close();
-  if (backUpFirst) tryBackUp(profile);
   profile.db.close();
 }
 
@@ -659,7 +629,21 @@ handle('switch-profile', (id: number) =>
     if (open?.info.id !== id) await openProfile(profileNamed(id));
   }),
 );
-handle('rename-profile', (id: number, name: string) => changeProfiles(() => profiles.rename(id, name)));
+handle('rename-profile', (id: number, name: string) =>
+  changeProfiles(async () => {
+    // Its folder is named after it, and can't be renamed while its library is open in it.
+    let closed = false;
+    try {
+      await profiles.rename(id, name, async () => {
+        if (open?.info.id !== id) return;
+        closed = true;
+        await closeProfile();
+      });
+    } finally {
+      if (closed) await openOrExplain(profileNamed(id));
+    }
+  }),
+);
 handle('delete-profile', (id: number) =>
   changeProfiles(async () => {
     profileNamed(id);
@@ -674,47 +658,6 @@ handle('delete-profile', (id: number) =>
     }
   }),
 );
-
-handle('list-backups', () => backupsIn(profiles.backupsOf(current().info.id)));
-/** Puts a copy in place of the profile's library, then opens it again. */
-async function putBack(info: ProfileInfo, copy: string): Promise<void> {
-  // Not backed up first: that would replace today's backup, which may be the one asked for.
-  await closeProfile(false);
-  let dropped: number[] = [];
-  try {
-    dropped = restoreBackup(path.join(profiles.folderOf(info.id), 'library.db'), copy);
-  } finally {
-    // The restored library, or the one from before if it could not be restored.
-    await openOrExplain(info, false);
-  }
-  // Pictures of items the copy doesn't have.
-  if (open?.info.id === info.id) await open.thumbnails.forget(dropped);
-}
-
-/** The library as it was before a backup was restored. It is in the profile's folder, so it goes when the profile does. */
-const beforeRestore = (id: number) => path.join(profiles.folderOf(id), 'library before restore.db');
-
-handle('restore-backup', async (date: string): Promise<UndoResult | ActionResult> => {
-  let info: ProfileInfo | null = null;
-  const result = await changeProfiles(async () => {
-    const profile = current();
-    info = profile.info;
-    const backup = backupFile(profiles.backupsOf(info.id), date);
-    saveCopy(profile.db, beforeRestore(info.id));
-    await putBack(info, backup);
-  });
-  const restored = open;
-  if (!result.ok || !info || restored?.info.id !== (info as ProfileInfo).id) return result;
-  return offerUndo(
-    () =>
-      changeProfiles(async () => {
-        const copy = beforeRestore(restored.info.id);
-        await putBack(restored.info, copy);
-        if (open?.info.id === restored.info.id) rmSync(copy, { force: true });
-      }),
-    restored,
-  );
-});
 
 /** Answers `thumb/<profile id>/<item id>`. Pictures are made the first time they are asked for. */
 async function servePicture(name: string): Promise<Response> {
@@ -865,7 +808,6 @@ if (!app.requestSingleInstanceLock()) {
         if (!open) return;
         void open.watcher.close();
         void open.thumbnails.close();
-        tryBackUp(open);
         open.db.close();
       });
       // The page needs no camera, notifications or the like, so it can't ask for them or find out about them.
@@ -873,10 +815,7 @@ if (!app.requestSingleInstanceLock()) {
       session.defaultSession.setPermissionCheckHandler(() => false);
       servePage();
       await openWindow();
-      setInterval(() => {
-        void checkDrives();
-        backUpIfDue();
-      }, DRIVE_CHECK_MS);
+      setInterval(() => void checkDrives(), DRIVE_CHECK_MS);
     })
     .catch(couldNotStart);
 }

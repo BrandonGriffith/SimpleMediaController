@@ -29,7 +29,7 @@ const at = (...names: string[]) => path.join(base, ...names);
 beforeEach(async () => {
   base = await mkdtemp(path.join(os.tmpdir(), 'smc-library-'));
   plugged = new Map([['E', 'drive-one']]);
-  db = openDatabase(at('data', 'library.db'), at('backups')).db;
+  db = openDatabase(at('data', 'library.db')).db;
   library = new Library(db, drives, SETTLE_MS);
 });
 afterEach(async () => {
@@ -381,7 +381,7 @@ test('everything is still there after closing and reopening', async () => {
   const { two, playlist } = await organized();
   library.setSetting('hideUnavailable', 'yes');
   db.close();
-  db = openDatabase(at('data', 'library.db'), at('backups')).db;
+  db = openDatabase(at('data', 'library.db')).db;
   library = new Library(db, drives, SETTLE_MS);
   expect(find('two')).toMatchObject({ id: two, favorite: true });
   expect(playlistNow(playlist)).toEqual(whole);
@@ -503,7 +503,7 @@ test('closing the library during a scan keeps whole batches and marks nothing mi
   const scans = await Promise.allSettled([library.rescan(), library.rescan(), library.checkDrives()]);
   expect(scans.map((scan) => scan.status)).toEqual(['rejected', 'rejected', 'rejected']);
 
-  db = openDatabase(at('data', 'library.db'), at('backups')).db;
+  db = openDatabase(at('data', 'library.db')).db;
   library = new Library(db, drives, SETTLE_MS);
   expect([count('items'), count('locations')]).toEqual([28, 28]);
   expect(byId(two)).toMatchObject({ favorite: true, availability: 'available' });

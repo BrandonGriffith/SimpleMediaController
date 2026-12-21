@@ -12,8 +12,10 @@ import { SameAsDialog } from './SameAsDialog.tsx';
 import { SkippedDialog } from './SkippedDialog.tsx';
 import {
   arrange, chosenIn, count, formatDate, formatDay, formatTime, gapBeside, groupPlays, isAvailable, moveEntries, naturalSort, NOTHING, placesOf, playlistIn,
-  rowsIn, rowsOf, SORT_LABELS, sortGroup, sortKeys, totalLength, VIEW_TITLES, type Options, type Row, type Sort, type SortKey, type ViewId,
+  rowsIn, rowsOf, SORT_LABELS, sortGroup, sortKeys, totalLength, VIEW_TITLES, type Layout, type Options, type Row, type Sort, type SortKey, type ViewId,
 } from './view.ts';
+
+const LAYOUTS: [Layout, string][] = [['list', 'List'], ['grid', 'Pictures'], ['big', 'Big pictures']];
 
 const EMPTY: Record<keyof typeof VIEW_TITLES | 'playlist', [title: string, hint: string]> = {
   all: ['Nothing here yet', 'No music or videos were found in your folders.'],
@@ -360,12 +362,12 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
             <Icon name={sort.descending ? 'down' : 'up'} />
           </button>
           <div className="segments" role="group" aria-label="Layout">
-            {(['list', 'grid'] as const).map((layout) => (
+            {LAYOUTS.map(([layout, name]) => (
               <button
                 key={layout}
                 className="square"
-                aria-label={layout === 'list' ? 'List' : 'Pictures'}
-                title={layout === 'list' ? 'List' : 'Pictures'}
+                aria-label={name}
+                title={name}
                 aria-pressed={options.layout === layout}
                 onClick={() => onOptions({ ...options, layout })}
               >
