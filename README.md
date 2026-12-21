@@ -13,7 +13,7 @@ It doesn't play anything itself. A file opens in the program Windows normally us
 - [Using it](#using-it)
 - [Keyboard](#keyboard)
 - [How it recognizes files](#how-it-recognizes-files)
-- [Your data and backups](#your-data-and-backups)
+- [Your data](#your-data)
 - [Privacy and safety](#privacy-and-safety)
 - [Troubleshooting](#troubleshooting)
 - [For developers](#for-developers)
@@ -25,11 +25,10 @@ It doesn't play anything itself. A file opens in the program Windows normally us
 - **Favorites and playlists that last.** They belong to the song or video, not its location. A missing file is greyed out in its place, or hidden if you prefer, and comes back when the file does.
 - **Playlists.** Make them, reorder them by dragging, play or shuffle them, and save them as `.m3u8` files that other players can open. Bring in `.m3u` and `.m3u8` playlists from other players too. A song already in a playlist isn't added twice.
 - **History.** Every file you open and every list you play, grouped by day, with Play again. Remove single entries with Delete or the right-click menu, or clear it all; both can be undone. It shows the latest 500; **Show older history** at the bottom brings in more.
-- **Search and sort.** Search titles, artists, albums, file names and folder names. Sort by title, artist, album, length, size or date added, as a list or as pictures. Albums play in disc and track order, and a compilation stays together under its album artist.
+- **Search and sort.** Search titles, artists, albums, file names and folder names. Sort by title, artist, album, length, size or date added, as a list, as pictures, or as big pictures twice the size. Albums play in disc and track order, and a compilation stays together under its album artist.
 - **Pictures.** Album art for music, from the file or a cover picture in its folder (`cover`, `folder` or `front`, or the `AlbumArt` pictures Windows Media Player saves), and a frame from each video. These need `ffmpeg`; without it, everything still works with plain icons.
-- **Profiles.** Each profile has its own folders, favorites, playlists, history and settings, and they share nothing.
-- **Undo.** Removing a folder, deleting a playlist, removing songs from a playlist, clearing the history, forgetting files and restoring a backup can all be undone right after.
-- **Daily backups.** Each profile is backed up once a day, and you can go back to any of the last 14 days.
+- **Profiles.** Each profile has its own folders, favorites, playlists, history and settings, and they share nothing. Each one is kept in a folder with its name.
+- **Undo.** Removing a folder, deleting a playlist, removing songs from a playlist, clearing the history and forgetting files can all be undone right after.
 - **Light, dark or the same as Windows.** Ctrl + Plus and Ctrl + Minus make everything larger or smaller.
 
 Supported music: MP3, FLAC, M4A, M4B, WAV, OGG, OGA, Opus, SPX, WMA, AAC, AC3, DTS, AIFF, MKA, MP2, APE, WavPack, TTA, MPC, DSF and CAF.
@@ -130,19 +129,19 @@ Each item has a **fingerprint**: its size plus a hash of small samples spread th
 
 [PLAN.md](PLAN.md) explains the design in more detail.
 
-## Your data and backups
+## Your data
 
 Everything is stored in your user folder, outside this project:
 
 | What | Where |
 |---|---|
-| Each profile's library, pictures and settings | `%USERPROFILE%\SimpleMediaController Data\profiles` |
-| Daily backups, the last 14 for each profile | `%USERPROFILE%\Documents\SimpleMediaController backups` |
+| Each profile's library, pictures and settings, in a folder named after the profile | `%USERPROFILE%\SimpleMediaController Data\profiles` |
 
 The library is a single SQLite file, using the database built into Electron, so there is nothing else to install.
 
-- **Restore a backup:** Settings, then **Restore a backup…**, and pick a day. It can be undone right after.
-- **Delete a profile:** this deletes its library, pictures and backups for good. Nothing of it is kept.
+- **Rename a profile:** its folder is renamed too. Characters Windows doesn't allow in a folder name, such as `:` or `?`, become `_` there.
+- **Delete a profile:** this deletes its folder, with its library, pictures and settings, for good. Nothing of it is kept, and there are no backups.
+- **A damaged library file** is set aside in the profile's folder, never overwritten, and the profile starts again empty.
 
 ## Privacy and safety
 
@@ -175,10 +174,10 @@ Built with Electron, React, Vite and TypeScript. It uses `music-metadata` for ta
 
 GitHub runs the tests, the app check and the type check on every pull request.
 
-Set `SMC_DATA_DIR` to a folder to keep a test library and its backups there, away from your real one.
+Set `SMC_DATA_DIR` to a folder to keep a test library there, away from your real one.
 
 ```
-src/main/       The app itself: library, scanning, fingerprints, folder watching, backups, profiles
+src/main/       The app itself: library, scanning, fingerprints, folder watching, profiles
 src/renderer/   The window: React views, menus and dialogs
 src/shared/     Types shared by both
 scripts/        Starting the app, running the tests and the app check

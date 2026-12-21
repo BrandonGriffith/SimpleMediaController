@@ -85,9 +85,11 @@ Scanning runs in the background, so the window stays responsive and files appear
 
 The user's decision (2026-12-19): use the database built into Electron, and don't install a separate one. Tested in Electron 45.6.1: SQLite 3.54.1 and its text search both work.
 
-Everything is kept per profile (the user's decision, 2026-12-20). Each profile is a folder, `SimpleMediaController Data\profiles\<number>`, in the user's home folder, outside the project so it can't end up on GitHub. Nothing is shared between profiles: tracking a folder in one has no effect on another. The only shared file, `profiles.json`, says which profile was used last and where the window was. Profile numbers are never used twice.
+Everything is kept per profile (the user's decision, 2026-12-20). Each profile is a folder named after it (the user's decision, 2026-12-20), `SimpleMediaController Data\profiles\<name>`, in the user's home folder, outside the project so it can't end up on GitHub. Nothing is shared between profiles: tracking a folder in one has no effect on another. The only shared file, `profiles.json`, says which profile was used last and where the window was. Each profile also has a number, kept in its `profile.json`, which is never used twice. Characters Windows doesn't allow in a folder name become `_`, and a number in brackets is added when two names would give the same folder. Renaming a profile renames its folder, closing the profile for a moment if it is open. Folders from when they were named by number are renamed when the app starts.
 
-Deleting a profile permanently deletes its folder and its backup folder, and the window forgets its sort and layout choices. Nothing of it is kept; a new profile starts empty. A profile that can't be opened leaves the user in the one they were in, and the start screen can still rename or delete it. The music and video files themselves are never touched. A library from before profiles moved into a first profile named "My library", backups and pictures included.
+Deleting a profile permanently deletes its folder, and the window forgets its sort and layout choices. Nothing of it is kept; a new profile starts empty. A profile that can't be opened leaves the user in the one they were in, and the start screen can still rename or delete it. The music and video files themselves are never touched. A library from before profiles moved into a first profile named "My library", pictures included.
+
+There are no backups (the user's decision, 2026-12-20): a deleted profile is simply gone. Backups made by earlier versions in `Documents\SimpleMediaController backups` are left as they were, and are no longer used.
 
 Each profile's library is one file:
 
@@ -100,17 +102,14 @@ Each profile's library is one file:
 - `sketches`: a summary of each item's contents, to tell a tag edit from a different file
 - `history`: item, when it was opened, and which files were played together as a list
 
-The small pictures are beside it in `thumbnails`. They aren't backed up, because the app can make them again. Forgetting an item deletes its picture.
+The small pictures are beside it in `thumbnails`. Forgetting an item deletes its picture.
 
 Safeguards:
 
 - Related changes are saved together or not at all, so a crash can't leave half a change.
-- Dated backups go to `Documents\SimpleMediaController backups\<profile number>`: one a day, made at startup and when the app closes, keeping the newest 14.
-- If the file is ever damaged, it is set aside, never overwritten, and the newest good backup is loaded with a message saying so.
-- Settings has "Restore a backup…", to undo a mistake such as a deleted playlist. Only a backup that opens cleanly replaces the library.
+- If the file is ever damaged, it is set aside in the profile's folder, never overwritten, and a new library is started with a message saying so.
 - Deleting a playlist and clearing the history ask nothing first: the message after them has an Undo button.
 - After the first full state, the window is sent only what changed (`src/shared/state-update.ts`).
-- Restoring a backup never winds item numbers back, so a saved picture can't turn up on another item.
 - The history keeps its newest 20,000 lines, the most that can be shown; older ones are removed as new ones are added.
 - Only one copy of the app runs at a time.
 
@@ -137,7 +136,7 @@ Because playback happens in another program, the app knows that you opened somet
 Each step ends with something you can open and try.
 
 1. **Prove the risky parts.** A bare window that picks a folder, opens a file in its normal program, and sends a short playlist to VLC, including names with unusual characters.
-2. **Library and memory.** Scanning, fingerprints, database, backups, add/remove folders. Automated tests cover every row of the "What happens when" table, plus a crash during a save and a damaged database file. They use made-up files and a separate test database, never the real one, and the database tests run inside Electron. This comes before the screens because everything depends on it.
+2. **Library and memory.** Scanning, fingerprints, database, add/remove folders. Automated tests cover every row of the "What happens when" table, plus a crash during a save and a damaged database file. They use made-up files and a separate test database, never the real one, and the database tests run inside Electron. This comes before the screens because everything depends on it.
 3. **Browse and open.** Library views, search, thumbnails, double-click to open.
 4. **Organize.** Favorites, playlists and playing them, history, and the greyed-out or hidden setting.
 5. **Make it solid.** Folder watching, offline drives, a test with a few thousand generated files (the user expects a couple hundred at most).

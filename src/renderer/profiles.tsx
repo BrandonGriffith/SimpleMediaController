@@ -82,7 +82,7 @@ export function changeEntries({ showDialog, run }: AppContextValue, profile: Pro
             onConfirm={() => run(window.media.deleteProfile(profile.id))}
           >
             <p>
-              Its folders, favorites, playlists, history, settings and backups will be permanently deleted. This can’t be
+              Its folders, favorites, playlists, history and settings will be permanently deleted. This can’t be
               undone, and a new profile starts empty.
             </p>
             <p>Your music and video files stay on your PC.</p>

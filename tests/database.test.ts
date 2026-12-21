@@ -5,17 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { backUp, backupFile, backupsIn, hasBackupOf, openDatabase, restoreBackup, saveCopy, transaction } from '../src/main/database.ts';
+import { openDatabase, transaction } from '../src/main/database.ts';
 
 let base: string;
 let file: string;
-let backups: string;
 let open: DatabaseSync[];
 
 beforeEach(async () => {
   base = await mkdtemp(path.join(os.tmpdir(), 'smc-database-'));
   file = path.join(base, 'library.db');
-  backups = path.join(base, 'backups');
   open = [];
 });
 afterEach(async () => {
@@ -24,7 +22,7 @@ afterEach(async () => {
 });
 
 function start() {
-  const opened = openDatabase(file, backups);
+  const opened = openDatabase(file);
   open.push(opened.db);
   return opened;
 }
@@ -32,75 +30,6 @@ const addFolder = (db: DatabaseSync, name: string) =>
   db.prepare("INSERT INTO folders (path, volume) VALUES (?, 'v')").run(name);
 const folders = (db: DatabaseSync) =>
   (db.prepare('SELECT path FROM folders ORDER BY id').all() as { path: string }[]).map((row) => row.path);
-
-/** A library with one folder, backed up on the given days, then closed. */
-function backedUp(...days: string[]) {
-  const { db } = start();
-  for (const day of days) {
-    addFolder(db, day);
-    backUp(db, backups, new Date(`${day}T12:00:00`));
-  }
-  db.close();
-}
-
-test('a chosen backup replaces the library, and only a good one', async () => {
-  backedUp('2026-03-01', '2026-03-02');
-  expect(backupsIn(backups).map((backup) => backup.date)).toEqual(['2026-03-02', '2026-03-01']);
-  for (const wrong of ['../library', '2026-03-03', 'nope', 7]) expect(() => backupFile(backups, wrong)).toThrow('no longer exists');
-
-  await writeFile(`${file}-journal`, 'left over');
-  restoreBackup(file, backupFile(backups, '2026-03-01'));
-  expect(existsSync(`${file}-journal`)).toBe(false);
-  expect(folders(start().db)).toEqual(['2026-03-01']);
-  open.pop()!.close();
-
-  await writeFile(path.join(backups, 'library 2026-03-02.db'), 'not a library');
-  expect(() => restoreBackup(file, backupFile(backups, '2026-03-02'))).toThrow('can’t be used');
-  expect(folders(start().db)).toEqual(['2026-03-01']);
-  expect(existsSync(`${file}.restoring`)).toBe(false);
-});
-
-test('whether a day’s backup was saved', () => {
-  const { db } = start();
-  addFolder(db, 'one');
-  const day = new Date('2026-04-02T09:00:00');
-  expect(hasBackupOf(backups, day)).toBe(false);
-  backUp(db, backups, day);
-  expect(hasBackupOf(backups, day)).toBe(true);
-  expect(hasBackupOf(backups, new Date('2026-04-03T09:00:00'))).toBe(false);
-});
-
-test('a saved copy can be put back, which undoes a restore', () => {
-  const { db } = start();
-  addFolder(db, 'before');
-  backUp(db, backups, new Date('2026-04-01T12:00:00'));
-  addFolder(db, 'after');
-  const copy = path.join(path.dirname(file), 'library before restore.db');
-  saveCopy(db, copy);
-  db.close();
-  restoreBackup(file, backupFile(backups, '2026-04-01'));
-  expect(folders(start().db)).toEqual(['before']);
-  for (const each of open) if (each.isOpen) each.close();
-  restoreBackup(file, copy);
-  expect(folders(start().db)).toEqual(['before', 'after']);
-});
-
-test('a restored backup carries on numbering items from the library, and names the items it dropped', () => {
-  const { db } = start();
-  addFolder(db, 'one');
-  const add = db.prepare("INSERT INTO items (kind, title, file_name, size, added_at) VALUES ('music', ?, 'x', 1, 0) RETURNING id");
-  const first = (add.get('first') as { id: number }).id;
-  backUp(db, backups, new Date('2026-04-01T12:00:00'));
-  const later = [(add.get('second') as { id: number }).id, (add.get('third') as { id: number }).id];
-  db.prepare('DELETE FROM items WHERE id = ?').run(later[1]!);
-  db.close();
-
-  expect(restoreBackup(file, backupFile(backups, '2026-04-01'))).toEqual([later[0]]);
-  const restored = start().db;
-  const next = (restored.prepare("INSERT INTO items (kind, title, file_name, size, added_at) VALUES ('music', 'new', 'x', 1, 0) RETURNING id").get() as { id: number }).id;
-  expect(next).toBeGreaterThan(later[1]!);
-  expect(first).toBeLessThan(later[0]!);
-});
 
 test('a change that fails halfway is undone completely', () => {
   const { db } = start();
@@ -152,43 +81,26 @@ test.each([
   ['emptied', () => Buffer.alloc(0)],
   ['cut short', (data: Buffer) => data.subarray(0, data.length / 2)],
   ['scrambled in the middle', (data: Buffer) => Buffer.from(data).fill(0xff, 4096, data.length - 4096)],
-])('a file that was %s is set aside and the newest backup is used', async (_name, damage) => {
-  backedUp('2026-01-01', '2026-01-02');
+])('a file that was %s is kept aside, never overwritten, and a new library is started', async (_name, damage) => {
+  const { db: first } = start();
+  addFolder(first, 'one');
+  first.close();
   const damaged = damage(await readFile(file));
   await writeFile(file, damaged);
 
   const { db, notice } = start();
-  expect(folders(db)).toEqual(['2026-01-01', '2026-01-02']);
-  expect(notice).toContain('2026-01-02');
+  expect(folders(db)).toEqual([]);
+  expect(notice).toContain('damaged');
   const kept = (await readdir(base)).filter((name) => name.startsWith('library damaged'));
   expect(kept).toHaveLength(1);
   expect((await readFile(path.join(base, kept[0]!))).equals(damaged)).toBe(true);
 });
 
-test('a damaged backup is passed over for an older good one', async () => {
-  backedUp('2026-01-01', '2026-01-02');
-  await writeFile(file, 'junk'.repeat(2000));
-  await writeFile(path.join(backups, 'library 2026-01-02.db'), 'junk'.repeat(2000));
-  const { db, notice } = start();
-  expect(folders(db)).toEqual(['2026-01-01']);
-  expect(notice).toContain('2026-01-01');
-});
-
-test('a damaged file with no backup is kept, and the user is told', async () => {
-  await writeFile(file, 'junk'.repeat(2000));
-  const { db, notice } = start();
-  expect(folders(db)).toEqual([]);
-  expect(notice).toContain('no backup');
-  expect((await readdir(base)).some((name) => name.startsWith('library damaged'))).toBe(true);
-});
-
-test('a missing file is restored, and a leftover journal can’t spoil it', async () => {
-  backedUp('2026-01-01');
-  await rm(file);
+test('a leftover journal can’t spoil a new library', async () => {
   await writeFile(`${file}-journal`, 'left over');
   const { db, notice } = start();
-  expect(folders(db)).toEqual(['2026-01-01']);
-  expect(notice).toContain('missing');
+  expect(folders(db)).toEqual([]);
+  expect(notice).toBeNull();
   expect(existsSync(`${file}-journal`)).toBe(false);
 });
 
@@ -238,22 +150,4 @@ test('a library from a newer version is left alone', async () => {
   const before = await readFile(file);
   expect(() => start()).toThrow('newer version');
   expect((await readFile(file)).equals(before)).toBe(true);
-});
-
-test('keeps the newest 14 daily backups and leaves other files alone', async () => {
-  const days = Array.from({ length: 16 }, (_, n) => `2026-01-${String(n + 1).padStart(2, '0')}`);
-  backedUp(days[0]!);
-  await writeFile(path.join(backups, 'my notes.txt'), 'mine');
-  const { db } = start();
-  for (const day of days) backUp(db, backups, new Date(`${day}T12:00:00`));
-  const names = (await readdir(backups)).sort();
-  expect(names).toEqual([...days.slice(2).map((day) => `library ${day}.db`), 'my notes.txt']);
-});
-
-test('an empty library never replaces a backup', async () => {
-  backedUp('2026-01-01');
-  const empty = openDatabase(path.join(base, 'empty.db'), path.join(base, 'none')).db;
-  open.push(empty);
-  expect(backUp(empty, backups, new Date('2026-01-01T12:00:00'))).toBe(false);
-  expect(await readdir(backups)).toEqual(['library 2026-01-01.db']);
 });
