@@ -1,0 +1,59 @@
+name: Release
+
+# Pushing a version tag such as v1.0.0 runs every check, builds the installer and the
+# portable program, and attaches them to a draft release. Publishing it is left to a person.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      # Needed only to create the draft release.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag matches the version in package.json
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag is $GITHUB_REF_NAME but package.json says $version."
+            exit 1
+          fi
+      - run: npm ci
+      # npm doesn't run install scripts here. This one checks the download against the
+      # checksums that come with the package.
+      - name: Get Electron
+        run: node node_modules/electron/install.js
+      - run: npm run typecheck
+      - run: npm test
+      - name: Check the real app with made-up files
+        run: npm run check-app
+      - name: Build the installer and the portable program
+        run: npm run dist
+      - name: Check the built program with made-up files
+        shell: bash
+        run: SMC_CHECK_EXE="$PWD/release/win-unpacked/Simple Media Controller.exe" npm run check-app
+      - name: Make a draft release with the two programs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          version="${GITHUB_REF_NAME#v}"
+          setup="Simple-Media-Controller-Setup-$version.exe"
+          portable="Simple-Media-Controller-Portable-$version.exe"
+          sha256sum "$setup" "$portable" > SHA256SUMS.txt
+          # The notes are this version's part of CHANGELOG.md.
+          awk -v v="## $version " 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' ../CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" "$setup" "$portable" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Simple Media Controller $version" --notes-file notes.md

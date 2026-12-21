@@ -17,6 +17,7 @@ It doesn't play anything itself. A file opens in the program Windows normally us
 - [Privacy and safety](#privacy-and-safety)
 - [Troubleshooting](#troubleshooting)
 - [For developers](#for-developers)
+- [License](#license)
 
 ## What it does
 
@@ -38,16 +39,29 @@ Copy-protected files and formats most players can't open (such as Audible books,
 
 ## Getting started
 
+There are two ways to get it: download the program, or run it from the code.
+
+### Download the program
+
+From the [Releases](https://github.com/BrandonGriffith/SimpleMediaController/releases) page, download one of these:
+
+- **`Simple-Media-Controller-Setup-<version>.exe`** installs the app for you, with Start menu and desktop shortcuts. You choose the folder. Uninstall it from Windows Settings, under Installed apps.
+- **`Simple-Media-Controller-Portable-<version>.exe`** runs without installing. Put it anywhere and double-click it. It takes a few seconds longer to start.
+
+The program isn't signed, so the first time you run it Windows may say **"Windows protected your PC"**. Click **More info**, then **Run anyway**. Some antivirus programs are also wary of unsigned programs they haven't seen before.
+
+Both use the same library as running from the code, and uninstalling keeps your library.
+
 ### What you need
 
 - Windows 10 or 11.
-- [Node.js](https://nodejs.org/) 22.22 or newer.
+- [Node.js](https://nodejs.org/) 22.22 or newer, only to run it from the code.
 - [VLC](https://www.videolan.org/vlc/) to play lists of files, or another player you choose in Settings. Opening a single file uses your normal Windows program, so VLC isn't needed for that.
 - Optional: `ffmpeg` and `ffprobe` on your PATH, for album art and video pictures. Without them, files get plain icons.
 
-### Install
+### Run it from the code
 
-In a terminal, in this folder:
+Get the code with `git clone`, or download it from the Releases page as a zip under **Source code** and unzip it. Then, in a terminal, in that folder:
 
 ```
 npm ci
@@ -56,15 +70,13 @@ node node_modules/electron/install.js
 
 The first line installs the packages. Install scripts are turned off in `.npmrc`, so it doesn't fetch Electron's program file. The second line does: it downloads that file from Electron's official releases and checks it against the checksums in the package. The app never downloads it by itself, and starting stops with a message if it is missing or the wrong version.
 
-### Start
+To start it:
 
 ```
 npm start
 ```
 
 Or double-click `Start Simple Media Controller.bat`. Keep the window that opens with it while you use the app.
-
-The app is meant to run from this folder like this. There is no installer.
 
 ## Using it
 
@@ -131,7 +143,7 @@ Each item has a **fingerprint**: its size plus a hash of small samples spread th
 
 ## Your data
 
-Everything is stored in your user folder, outside this project:
+Everything is stored in your user folder, outside the app's own folder, whether you installed it, use the portable program or run it from the code:
 
 | What | Where |
 |---|---|
@@ -154,6 +166,7 @@ The library is a single SQLite file, using the database built into Electron, so 
 
 | Problem | What to do |
 |---|---|
+| "Windows protected your PC" | The program isn't signed. Click **More info**, then **Run anyway**. |
 | "The app's packages aren't installed" | Run the two install lines above. |
 | Starting stops with a message about Electron | Run `node node_modules/electron/install.js` again. `npm ci` removes Electron's program file. |
 | Play and Shuffle say VLC wasn't found | Install VLC, or choose another player in Settings. |
@@ -163,7 +176,7 @@ The library is a single SQLite file, using the database built into Electron, so 
 
 ## For developers
 
-Built with Electron, React, Vite and TypeScript. It uses `music-metadata` for tags and album art, `chokidar` to watch folders, and `@tanstack/react-virtual` for long lists. It is never packaged into an installer: it always runs from its folder with `npm start`.
+Built with Electron, React, Vite and TypeScript. It uses `music-metadata` for tags and album art, `chokidar` to watch folders, and `@tanstack/react-virtual` for long lists.
 
 | Command | What it does |
 |---|---|
@@ -171,8 +184,12 @@ Built with Electron, React, Vite and TypeScript. It uses `music-metadata` for ta
 | `npm test` | Runs the unit tests inside Electron, with made-up files |
 | `npm run check-app` | Opens the real app with made-up files in a temporary folder and uses it as a person would. Takes about a minute, and no player opens |
 | `npm run typecheck` | Checks the types |
+| `npm run make-icon` | Makes the icon files from `build/icon.svg`. Run it after changing the SVG |
+| `npm run dist` | Builds the installer and the portable program into `release/`, using `electron-builder` and the Electron program file already in `node_modules` |
 
-GitHub runs the tests, the app check and the type check on every pull request.
+The built program has Electron features it doesn't need switched off: it can't be run as plain Node.js, take Node.js options from the environment, or load code from outside its own package. To check a built program the same way as the code, set `SMC_CHECK_EXE` to `release\win-unpacked\Simple Media Controller.exe` and run `npm run check-app`.
+
+GitHub runs the tests, the app check and the type check on every pull request. Pushing a version tag such as `v1.0.0` (matching the version in `package.json`) runs them all again, builds the installer and the portable program, checks the built program, and attaches both to a draft release with their SHA-256 checksums. Publishing the release is left to you. What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and how to report a security problem is in [SECURITY.md](SECURITY.md).
 
 Set `SMC_DATA_DIR` to a folder to keep a test library there, away from your real one.
 
@@ -183,3 +200,7 @@ src/shared/     Types shared by both
 scripts/        Starting the app, running the tests and the app check
 tests/          Unit tests
 ```
+
+## License
+
+MIT. You may use, change and share the code freely, as long as the copyright notice stays with it. It comes with no warranty. The full text is in [LICENSE](LICENSE).
