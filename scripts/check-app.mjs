@@ -1,5 +1,7 @@
 // Opens the real app with made-up files and uses it like a person would.
 // Nothing here touches the real library: everything is in a temporary folder.
+// With SMC_CHECK_EXE set to a packaged program, such as the one npm run dist builds
+// in release/win-unpacked, it checks that program instead of running from the code.
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -19,6 +21,8 @@ const libraryFile = path.join(data, 'profiles', 'Mine', 'library.db');
 const small = path.join(base, 'small');
 const large = path.join(base, 'large');
 const PORT = 9377;
+/** A packaged program to check, instead of npm start. */
+const packaged = process.env.SMC_CHECK_EXE;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const failures = [];
@@ -51,7 +55,8 @@ function sound(seed, bytes = 16_000) {
 async function launch(folder) {
   // Otherwise a page that is covered by another window says it has no size.
   const uncovered = '--disable-features=CalculateNativeWinOcclusion';
-  const child = spawn(process.execPath, ['scripts/start.mjs', `--remote-debugging-port=${PORT}`, uncovered], {
+  const flags = [`--remote-debugging-port=${PORT}`, uncovered];
+  const child = spawn(packaged ?? process.execPath, packaged ? flags : ['scripts/start.mjs', ...flags], {
     cwd: root,
     env: {
       ...process.env,
@@ -151,7 +156,8 @@ async function launch(folder) {
     /** Asks the window to close, the same as clicking its X. Only the app started here is asked. */
     async close() {
       const find = `(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${child.pid} AND Name="electron.exe"').ProcessId`;
-      const electron = execFileSync('powershell', ['-NoProfile', '-Command', find], { encoding: 'utf8' }).trim();
+      // A packaged program is started directly, so it is the one to ask.
+      const electron = packaged ? String(child.pid) : execFileSync('powershell', ['-NoProfile', '-Command', find], { encoding: 'utf8' }).trim();
       execFileSync('taskkill', ['/pid', electron], { stdio: 'ignore' });
       const code = await Promise.race([exit, wait(15_000).then(() => 'still open')]);
       socket.close();

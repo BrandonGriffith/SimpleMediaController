@@ -78,12 +78,13 @@ Scanning runs in the background, so the window stays responsive and files appear
 ### Packages
 
 - Exact versions only, at least 14 days old when chosen, from the official npm registry. Install with `npm ci`. Packages can't run setup scripts (`.npmrc`).
-- Electron's program file (45.6.1) is a separate download with no digital signature. The user allowed this version on 2026-12-19, after its hash matched and virus scans were clean. Ask again before changing version. `npm ci` removes it, and it must then be put back with the same checks. The scripts never download it: they stop with a message if it is missing or another version. GitHub's own test computers download it fresh and check it against the package's checksums.
-- No packaging tools (`electron-builder`, Electron Forge, Electron Packager). The user decided on 2026-12-19 that the app always runs from its project folder and is never packaged.
+- Electron's program file (45.8.2) is a separate download with no digital signature. The user allowed this version on 2026-12-21 (45.6.1 before it, on 2026-12-19), after its hash matched Electron's published checksums and virus scans were clean. Ask again before changing version. `npm ci` removes it, and it must then be put back with the same checks. The scripts never download it: they stop with a message if it is missing or another version. GitHub's own test computers download it fresh and check it against the package's checksums.
+- Electron 45.8.2 was only 3 days old when the user asked for the newest version on 2026-12-21, an exception to the 14-day rule above.
+- Packaging (the user's decision, 2026-12-21, replacing "never packaged" from 2026-12-19): `npm run dist` builds an unsigned installer and a portable program with `electron-builder` 26.18.1, which the user chose for its popularity knowing its build-only packages had 13 known problems (1 high, in `tar`). None of them ship inside the app. It packages the Electron program file already in `node_modules`, so it downloads no other Electron. Its helper programs (7-Zip, NSIS) are checked against hashes in its code and kept in `.build-cache/`. The built program has Electron's fuses set so it can't run as plain Node.js, take `NODE_OPTIONS` or inspector flags, or load code from outside its checked package. Running from the code with `npm start` still works. Pushing a version tag runs `.github/workflows/release.yml`, which checks everything, builds both programs on GitHub and attaches them to a draft release (2026-12-21).
 
 ### Data
 
-The user's decision (2026-12-19): use the database built into Electron, and don't install a separate one. Tested in Electron 45.6.1: SQLite 3.54.1 and its text search both work.
+The user's decision (2026-12-19): use the database built into Electron, and don't install a separate one. Tested in Electron 45.6.1 and again in 45.8.2 (2026-12-21): SQLite 3.54.1 and its text search both work.
 
 Everything is kept per profile (the user's decision, 2026-12-20). Each profile is a folder named after it (the user's decision, 2026-12-20), `SimpleMediaController Data\profiles\<name>`, in the user's home folder, outside the project so it can't end up on GitHub. Nothing is shared between profiles: tracking a folder in one has no effect on another. The only shared file, `profiles.json`, says which profile was used last and where the window was. Each profile also has a number, kept in its `profile.json`, which is never used twice. Characters Windows doesn't allow in a folder name become `_`, and a number in brackets is added when two names would give the same folder. Renaming a profile renames its folder, closing the profile for a moment if it is open. Folders from when they were named by number are renamed when the app starts.
 
@@ -140,7 +141,7 @@ Each step ends with something you can open and try.
 3. **Browse and open.** Library views, search, thumbnails, double-click to open.
 4. **Organize.** Favorites, playlists and playing them, history, and the greyed-out or hidden setting.
 5. **Make it solid.** Folder watching, offline drives, a test with a few thousand generated files (the user expects a couple hundred at most).
-6. **Easy start.** A desktop file you double-click that runs `npm start` for you, like the TaskKeeper one. It is `Start Simple Media Controller.bat` in the project folder, with a shortcut on the Desktop. No installer and no packaged program.
+6. **Easy start.** A desktop file you double-click that runs `npm start` for you, like the TaskKeeper one. It is `Start Simple Media Controller.bat` in the project folder, with a shortcut on the Desktop. Since 2026-12-21 there is also an installer and a portable program (see Packages).
 
 ## First version is done when
 

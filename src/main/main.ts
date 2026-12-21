@@ -709,6 +709,8 @@ async function openWindow() {
     minWidth: 480,
     minHeight: 360,
     title: 'Simple Media Controller',
+    // A packaged program has it built in; this shows it when running from the code too.
+    icon: path.join(pageFolder, 'icon.png'),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#15171c' : '#ffffff',
     webPreferences: {
       preload: path.join(import.meta.dirname, 'preload.cjs'),

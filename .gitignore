@@ -3,6 +3,7 @@ node_modules/
 out/
 dist/
 release/
+.build-cache/
 coverage/
 
 # The library, its backups and anything else the app saves

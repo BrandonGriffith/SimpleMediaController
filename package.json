@@ -1,8 +1,10 @@
 {
   "name": "simple-media-controller",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Desktop library for videos and music that remembers favorites and playlists by file, not folder",
+  "license": "MIT",
+  "author": "BrandonGriffith",
   "type": "module",
   "engines": {
     "node": ">=22.22"
@@ -19,7 +21,8 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
-    "electron": "45.6.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.1",
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2"
@@ -29,6 +32,8 @@
     "start": "node scripts/start.mjs",
     "test": "node scripts/test.mjs",
     "check-app": "node scripts/check-app.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dist": "node scripts/dist.mjs",
+    "make-icon": "node scripts/make-icon.mjs"
   }
 }
