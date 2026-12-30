@@ -11,7 +11,7 @@ import { askForNewPlaylist, playlistMenu } from './playlists.tsx';
 import { SameAsDialog } from './SameAsDialog.tsx';
 import { SkippedDialog } from './SkippedDialog.tsx';
 import {
-  arrange, chosenIn, count, formatDate, formatDay, formatTime, gapBeside, groupPlays, isAvailable, moveEntries, naturalSort, NOTHING, placesOf, playlistIn,
+  arrange, chosenIn, count, formatDate, formatDay, formatTime, gapBeside, groupPlays, isAvailable, moveEntries, naturalSort, NOTHING, placesOf, playlistIn, rowsToPlay,
   rowsIn, rowsOf, SORT_LABELS, sortGroup, sortKeys, totalLength, VIEW_TITLES, type Layout, type Options, type Row, type Sort, type SortKey, type ViewId,
 } from './view.ts';
 
@@ -100,7 +100,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   const changeSort = (next: Sort) => onOptions({ ...options, sorts: { ...options.sorts, [group]: next } });
 
   const toPlay = useMemo(() => {
-    const ids = (chosen.length ? chosen : shown).filter(isAvailable).map((row) => row.item.id);
+    const ids = rowsToPlay(shown, chosen).filter(isAvailable).map((row) => row.item.id);
     // In history the same song may be listed many times, but nobody wants to hear it that often.
     return view === 'history' ? [...new Set(ids)] : ids;
   }, [chosen, shown, view]);
@@ -108,7 +108,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
   const [starting, setStarting] = useState(false);
   async function play(shuffle: boolean) {
     setStarting(true);
-    await playItems(app, toPlay, shuffle);
+    await playItems(app, toPlay, shuffle, chosen.length === 1 && isAvailable(chosen[0]!));
     setStarting(false);
   }
 
@@ -250,7 +250,7 @@ export function LibraryView({ view, options, onOptions }: LibraryViewProps) {
     return { x: box.left, y: box.bottom + 4 };
   };
   const hiddenNow = hide && unavailable > 0;
-  const playWord = chosen.length ? 'selected' : 'all';
+  const playWord = chosen.length > 1 ? 'selected' : 'all';
   const firstRun = state.folders.length === 0 && rows.length === 0 && group !== 'history' && group !== 'playlist' && view !== 'favorites';
 
   function emptyState() {

@@ -2,6 +2,10 @@
 
 What changed in each release of Simple Media Controller. Newest first.
 
+## Unreleased
+
+- Play and Shuffle with one song selected begin with that song and go on with the rest of the list, instead of stopping after it.
+
 ## 1.0.0 (2026-12-21)
 
 The first release.

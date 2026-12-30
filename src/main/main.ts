@@ -296,14 +296,15 @@ handle('open-with', (itemId: number) =>
 
 handle('show-in-folder', (itemId: number) => withCopy(itemId, (file) => shell.showItemInFolder(file)));
 
-handle('play-list', async (itemIds: number[], shuffle: boolean): Promise<PlayResult> => {
+handle('play-list', async (itemIds: number[], shuffle: boolean, keepFirst = false): Promise<PlayResult> => {
   const profile = current();
   const { library } = profile;
   const ids = Array.isArray(itemIds) ? itemIds.filter(isId) : [];
   const files = await library.findCopies(ids, () => stillOpen(profile));
   const found = ids.flatMap((itemId, at) => (files[at] ? [{ itemId, file: files[at] }] : []));
   if (!stillOpen(profile)) return { ok: true, left: 0 };
-  const queue = shuffle ? shuffled(found) : found;
+  const kept = keepFirst ? 1 : 0;
+  const queue = shuffle ? [...found.slice(0, kept), ...shuffled(found.slice(kept))] : found;
   if (queue.length === 0) return failed('None of those files can be reached right now.');
   // Automated checks name a harmless program, so no player opens.
   const chosen = library.getSetting('playerPath');

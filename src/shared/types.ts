@@ -145,8 +145,8 @@ export interface AppApi {
   /** Shows the Windows "Open with" window. */
   openWith(itemId: number): Promise<ActionResult>;
   showInFolder(itemId: number): Promise<ActionResult>;
-  /** Sends the items to the player in this order, or shuffled, leaving out any that can't be reached. */
-  playList(itemIds: number[], shuffle: boolean): Promise<PlayResult>;
+  /** Sends the items to the player in this order, or shuffled, leaving out any that can't be reached. `keepFirst` shuffles only what comes after the first. */
+  playList(itemIds: number[], shuffle: boolean, keepFirst?: boolean): Promise<PlayResult>;
 
   setFavorite(itemIds: number[], favorite: boolean): Promise<ActionResult>;
 
