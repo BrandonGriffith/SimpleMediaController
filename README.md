@@ -21,16 +21,16 @@ It doesn't play anything itself. A file opens in the program Windows normally us
 
 ## What it does
 
-- **One library from many folders.** Add folders with the **+** button or by dragging them from File Explorer onto the window. Views: All, Music, Videos, Favorites, Recently added (the last 30 days) and History. Each profile opens again on the view it was left on.
-- **Keeps up by itself.** New, changed and removed files show up while the app is open, and anything that changed while it was closed is found when it starts. Press F5 or the refresh button to look again at once. A cover picture put in a folder is noticed by itself too.
-- **Favorites and playlists that last.** They belong to the song or video, not its location. A missing file is greyed out in its place, or hidden if you prefer, and comes back when the file does.
-- **Playlists.** Make them, reorder them by dragging, play or shuffle them, and save them as `.m3u8` files that other players can open. Bring in `.m3u` and `.m3u8` playlists from other players too. A song already in a playlist isn't added twice.
-- **History.** Every file you open and every list you play, grouped by day, with Play again. Remove single entries with Delete or the right-click menu, or clear it all; both can be undone. It shows the latest 500; **Show older history** at the bottom brings in more.
-- **Search and sort.** Search titles, artists, albums, file names and folder names. Sort by title, artist, album, length, size or date added, as a list, as pictures, or as big pictures twice the size. Albums play in disc and track order, and a compilation stays together under its album artist.
-- **Pictures.** Album art for music, from the file or a cover picture in its folder (`cover`, `folder` or `front`, or the `AlbumArt` pictures Windows Media Player saves), and a frame from each video. These need `ffmpeg`; without it, everything still works with plain icons.
-- **Profiles.** Each profile has its own folders, favorites, playlists, history and settings, and they share nothing. Each one is kept in a folder with its name.
-- **Undo.** Removing a folder, deleting a playlist, removing songs from a playlist, clearing the history and forgetting files can all be undone right after.
-- **Light, dark or the same as Windows.** Ctrl + Plus and Ctrl + Minus make everything larger or smaller.
+- **One library from many folders**, with views for music, videos, favorites, recently added and history.
+- **Keeps up by itself.** New, changed and removed files show up while the app is open, or when it next starts.
+- **Favorites and playlists that last.** They belong to the song or video, not its location. A missing file keeps its place and comes back when the file does.
+- **Playlists** you can reorder, play and shuffle, save as `.m3u8`, and import from `.m3u` and `.m3u8`.
+- **History** of every file you open and every list you play, grouped by day.
+- **Search and sort** by title, artist, album and more, as a list, as pictures, or as big pictures.
+- **Pictures.** Album art for music and a frame from each video, with `ffmpeg` installed.
+- **Profiles** with their own folders, favorites, playlists, history and settings. They share nothing.
+- **Undo** for removed folders, deleted playlists, songs taken out of a playlist, cleared history and forgotten files.
+- **Light, dark or the same as Windows.**
 
 Supported music: MP3, FLAC, M4A, M4B, WAV, OGG, OGA, Opus, SPX, WMA, AAC, AC3, DTS, AIFF, MKA, MP2, APE, WavPack, TTA, MPC, DSF and CAF.
 Supported videos: MP4, MKV, WebM, AVI, DivX, MOV, WMV, ASF, M4V, F4V, MPG, MPEG, VOB, FLV, 3GP, OGV, OGM, RealMedia, MXF and MPEG transport streams (TS, M2TS, MTS).
@@ -39,7 +39,13 @@ Copy-protected files and formats most players can't open (such as Audible books,
 
 ## Getting started
 
-There are two ways to get it: download the program, or run it from the code.
+### What you need
+
+- Windows 10 or 11.
+- [VLC](https://www.videolan.org/vlc/) to play lists of files, or another player you choose in Settings. A single file opens in your normal Windows program, so that works without VLC.
+- Optional: `ffmpeg` and `ffprobe` on your PATH, for album art and video pictures. Without them, files get plain icons.
+
+Then download the program, or run it from the code.
 
 ### Download the program
 
@@ -52,16 +58,9 @@ The program isn't signed, so the first time you run it Windows may say **"Window
 
 Both use the same library as running from the code, and uninstalling keeps your library.
 
-### What you need
-
-- Windows 10 or 11.
-- [Node.js](https://nodejs.org/) 22.22 or newer, only to run it from the code.
-- [VLC](https://www.videolan.org/vlc/) to play lists of files, or another player you choose in Settings. Opening a single file uses your normal Windows program, so VLC isn't needed for that.
-- Optional: `ffmpeg` and `ffprobe` on your PATH, for album art and video pictures. Without them, files get plain icons.
-
 ### Run it from the code
 
-Get the code with `git clone`, or download it from the Releases page as a zip under **Source code** and unzip it. Then, in a terminal, in that folder:
+You also need [Node.js](https://nodejs.org/) 22.22 or newer. Get the code with `git clone`, or download it from the Releases page as a zip under **Source code** and unzip it. Then, in a terminal, in that folder:
 
 ```
 npm ci
@@ -81,14 +80,19 @@ Or double-click `Start Simple Media Controller.bat`. Keep the window that opens 
 ## Using it
 
 1. **Make a profile.** The first start asks for a name. Switch, rename, add or delete profiles from the profile button at the top of the sidebar.
-2. **Add folders.** Click **+** next to Folders, or drag folders from File Explorer onto the window. Files appear as they are found.
+2. **Add folders.** Click **+** next to Folders, or drag folders from File Explorer onto the window. Files appear as they are found. To look for changes at once, press F5 or the refresh button.
 3. **Open something.** Double-click it, or select it and press Enter. Several selected files are played as one list.
-4. **Play a list.** **Play all** sends everything shown to the player in order. **Shuffle** mixes it first, and in VLC starts over when it reaches the end. With one file selected, the list begins with it and goes on with the rest. With several selected, these play only the selected ones; right-clicking a selection offers Play and Shuffle too. Files that can't be reached, such as those on an unplugged drive, are left out, and the app says how many. The player is given each song's artist, title and length, so its playlist shows names rather than file names.
+4. **Play a list.** **Play all** sends everything shown to the player in order. **Shuffle** mixes it first, and in VLC starts over when it reaches the end. With one file selected, the list begins with it and goes on with the rest. With several selected, these play only the selected ones; right-clicking a selection offers Play and Shuffle too. Files that can't be reached, such as those on an unplugged drive, are left out, and the app says how many.
 5. **Favorites.** Click the star, or press F.
-6. **Playlists.** Right-click files and choose **Add to playlist**, or use **Add all to playlist** above the list to add everything shown. To bring in a playlist file from another player, click **+** next to Playlists and choose **Import playlist file…**; songs whose folders aren't in the library are left out. Right-click a playlist in the sidebar to play, shuffle, save as a file, rename or delete it. In an open playlist, drag files to reorder them, or use Alt + Up and Down.
+6. **Playlists.** Right-click files and choose **Add to playlist**, or use **Add all to playlist** above the list to add everything shown. A song already in the playlist isn't added twice. To bring in a playlist file from another player, click **+** next to Playlists and choose **Import playlist file…**; songs whose folders aren't in the library are left out. Right-click a playlist in the sidebar to play, shuffle, save as a file, rename or delete it. In an open playlist, drag files to reorder them, or use Alt + Up and Down.
 7. **Drag files out** of the list onto VLC, a folder in File Explorer or another program, as you would from File Explorer. (In a playlist sorted by its own order, dragging reorders instead.)
 8. **Right-click a file** for Open with, Show in folder and more.
 9. **Right-click a folder** in the sidebar to open it in File Explorer, check just that folder for changes, or remove it.
+10. **Look back.** **History** can play a list again. Remove single entries with Delete or the right-click menu, or clear it all; both can be undone. It shows the latest 500, and **Show older history** at the bottom brings in more. It keeps the newest 20,000 files; when it is full, the oldest files of very long lists go first.
+
+**Pictures** for music come from the file itself, or from a picture in its folder named `cover`, `folder` or `front`, or saved by Windows Media Player.
+
+**Albums** play in disc and track order when sorted by album or artist, and a compilation stays together under its album artist.
 
 ### When files go missing
 
@@ -189,7 +193,7 @@ Built with Electron, React, Vite and TypeScript. It uses `music-metadata` for ta
 
 The built program has Electron features it doesn't need switched off: it can't be run as plain Node.js, take Node.js options from the environment, or load code from outside its own package. To check a built program the same way as the code, set `SMC_CHECK_EXE` to `release\win-unpacked\Simple Media Controller.exe` and run `npm run check-app`.
 
-GitHub runs the tests, the app check and the type check on every pull request. Pushing a version tag such as `v1.0.0` (matching the version in `package.json`) runs them all again, builds the installer and the portable program, checks the built program, and attaches both to a draft release with their SHA-256 checksums. Publishing the release is left to you. What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and how to report a security problem is in [SECURITY.md](SECURITY.md).
+GitHub runs the tests, the app check and the type check on every pull request. Pushing a version tag such as `v1.1.0` (matching the version in `package.json`) runs them all again, builds the installer and the portable program, checks the built program, and attaches both to a draft release with their SHA-256 checksums. Publishing the release is left to you. What changed in each version is in [CHANGELOG.md](CHANGELOG.md), a short guide for AI agents working on the code is in [AGENTS.md](AGENTS.md), and how to report a security problem is in [SECURITY.md](SECURITY.md).
 
 Set `SMC_DATA_DIR` to a folder to keep a test library there, away from your real one.
 
