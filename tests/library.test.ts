@@ -738,6 +738,8 @@ test('a deleted playlist comes back as it was, under its old number if it is fre
   expect(itemsIn(putBack)).toEqual(before);
   // Forgotten meanwhile, so it is left out.
   expect(library.restorePlaylist({ ...again, itemIds: [...before, 999] })).toBeGreaterThan(putBack);
+  // Its name was taken by then.
+  expect(library.playlists().map((each) => each.name).sort()).toEqual(['Earlier', 'Mix', 'Mix 2', 'Taken']);
 });
 
 test('adding to a playlist can leave out what is already in it, and say what was added', async () => {
@@ -807,8 +809,14 @@ test('history lines that could never be shown are removed', async () => {
   library.recordOpened(two);
   expect(count('history')).toBe(20_000);
   expect(opened()[0]).toBe(two);
-  // The oldest line, from organized(), went first.
-  expect(db.prepare('SELECT count(*) AS n FROM history WHERE item_id = ?').get(two)).toEqual({ n: 1 });
+  // The long list was shortened, not the older line from organized().
+  expect(library.history().map((entry) => entry.itemIds.length)).toEqual([1, 19_998, 1]);
+  // Without long lists, the oldest lines go.
+  library.clearHistory();
+  library.recordOpened(one);
+  for (let times = 0; times < 200; times += 1) library.recordOpened(Array.from({ length: 100 }, () => two));
+  expect(count('history')).toBe(20_000);
+  expect(db.prepare('SELECT count(*) AS n FROM history WHERE item_id = ?').get(one)).toEqual({ n: 0 });
 });
 
 test('only items that are gone can be forgotten, all or none', async () => {
@@ -864,6 +872,28 @@ test('forgetting can be undone, and leaves alone what changed meanwhile', async 
   expect(byId(two)).toMatchObject({ favorite: true, availability: 'gone' });
   // Only its places in the playlist that is still there came back.
   expect(library.playlists().map((each) => [each.name, each.entries.length])).toEqual([['Earlier', 5]]);
+});
+
+test('undoing a forget keeps lists played since apart', async () => {
+  const { two } = await organized();
+  const [one, three] = [find('one')!.id, find('three')!.id];
+  library.recordOpened([two, two]);
+  await rm(at('E', 'Music', 'two.wav'));
+  await library.rescan();
+  const saved = library.forgetItems([two]);
+  // Takes the line numbers that were just freed.
+  library.recordOpened([one, three, one]);
+  library.restoreForgotten(saved);
+  expect(library.history().map((entry) => entry.itemIds)).toEqual([[one, three, one], [two, two], [two]]);
+});
+
+test('says when a scan begins, before any file is read', async () => {
+  await put(at('E', 'Music', 'one.wav'), wav(1));
+  const seen: string[] = [];
+  library.onScan = () => seen.push(`scan of ${library.folders().map((folder) => path.basename(folder.path)).join()}`);
+  library.onProgress = () => seen.push('files');
+  await library.addFolder(at('E', 'Music'));
+  expect(seen).toEqual(['scan of Music', 'files']);
 });
 
 test('an item names the folders its files are in, for searching', async () => {

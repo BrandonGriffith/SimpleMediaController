@@ -6,6 +6,12 @@ What changed in each release of Simple Media Controller. Newest first.
 
 - Play and Shuffle with one song selected begin with that song and go on with the rest of the list, instead of stopping after it.
 - A shuffled list starts over in VLC when it reaches the end.
+- Playing very long lists no longer pushes everything else out of the history.
+- Files added to a folder while it is being looked through are noticed much sooner, without F5.
+- A replaced cover picture shows up by itself, or after F5.
+- Undoing "Forget" keeps lists played since then apart, and undoing a deleted playlist never makes two with the same name.
+- A profile still opens and is looked through if the app can't write down that it was the last one used.
+- Changes show faster when the history is long, and the program is smaller.
 
 ## 1.0.0 (2026-12-21)
 

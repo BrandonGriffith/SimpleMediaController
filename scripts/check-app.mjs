@@ -26,8 +26,11 @@ const packaged = process.env.SMC_CHECK_EXE;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const failures = [];
+let checks = 0;
+const verbose = process.argv.includes('--verbose');
 function check(name, ok, detail) {
-  console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${ok ? '' : `: ${JSON.stringify(detail)}`}`);
+  checks += 1;
+  if (!ok || verbose) console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${ok ? '' : `: ${JSON.stringify(detail)}`}`);
   if (!ok) failures.push(name);
 }
 
@@ -332,13 +335,17 @@ async function checkSmallLibrary() {
   await app.click(sidebar('All'));
   await app.until(async () => (await app.run(rowsShown)) === 3, 3000);
   await app.click(`document.querySelector('#row-1')`);
+  const chosenTitle = await app.run(`document.querySelector('#row-1 .title').textContent`);
   const listsBeforeOne = (await app.state()).history.length;
   await app.click(`document.querySelector('button.shuffle')`);
   const playedOn = await app.until(async () => {
     const { history } = await app.state();
     return history.length === listsBeforeOne + 1 && history[0].itemIds.length === 3;
   }, 5000);
-  check('Shuffle with one row chosen plays the whole list', playedOn, (await app.state()).history[0]);
+  const afterOne = await app.state();
+  check('Shuffle with one row chosen plays the whole list', playedOn, afterOne.history[0]);
+  const firstPlayed = afterOne.items.find((item) => item.id === afterOne.history[0].itemIds[0])?.title;
+  check('Shuffle begins with the chosen row', firstPlayed === chosenTitle, { firstPlayed, chosenTitle });
 
   // Enter with several rows chosen plays them as a list.
   await app.click(`document.querySelector('#row-0')`);
@@ -624,5 +631,5 @@ try {
   await wait(1500);
 }
 rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-console.log(failures.length ? `\n${failures.length} failed` : '\nEverything worked');
+console.log(failures.length ? `\n${failures.length} failed` : `Everything worked (${checks} checks)`);
 process.exit(failures.length ? 1 : 0);

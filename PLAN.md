@@ -111,7 +111,7 @@ Safeguards:
 - If the file is ever damaged, it is set aside in the profile's folder, never overwritten, and a new library is started with a message saying so.
 - Deleting a playlist and clearing the history ask nothing first: the message after them has an Undo button.
 - After the first full state, the window is sent only what changed (`src/shared/state-update.ts`).
-- The history keeps its newest 20,000 lines, the most that can be shown; older ones are removed as new ones are added.
+- The history keeps its newest 20,000 lines, the most that can be shown; older ones are removed as new ones are added. Lists of more than 200 files lose their oldest lines first, so shuffling a whole library doesn't push out everything else.
 - Only one copy of the app runs at a time.
 
 Entries are marked, not deleted, when files or folders go away.
