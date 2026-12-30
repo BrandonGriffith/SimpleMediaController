@@ -126,7 +126,7 @@ Privacy (the user's decision, 2026-12-19):
 ### Opening files
 
 - **One file:** Windows opens it with its default program, the same as double-clicking it in File Explorer. Any format works if you have a program for it, and changing the default in Windows changes it here too.
-- **A playlist:** the app writes a temporary M3U file and opens it in VLC, which is installed, or another player you pick in settings. It opens VLC directly, because Windows may open playlist files in its own Media Player. The playlist gets its own VLC window with repeat and shuffle off, because either one, if turned on in VLC, would spoil the order. The saved VLC settings aren't changed.
+- **A playlist:** the app writes a temporary M3U file and opens it in VLC, which is installed, or another player you pick in settings. It opens VLC directly, because Windows may open playlist files in its own Media Player. The playlist gets its own VLC window with its own repeat-one and shuffle off, because either one, if turned on in VLC, would spoil the order. A shuffled list starts over at its end; a list played in order stops there. The saved VLC settings aren't changed.
 
 Because playback happens in another program, the app knows that you opened something but not how much you watched. Playing a list puts every file in it in the history, even if you stop partway. The list is shown as one line you can open. Pausing, volume and resuming belong to that player.
 

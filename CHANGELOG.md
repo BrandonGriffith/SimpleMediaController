@@ -5,6 +5,7 @@ What changed in each release of Simple Media Controller. Newest first.
 ## Unreleased
 
 - Play and Shuffle with one song selected begin with that song and go on with the rest of the list, instead of stopping after it.
+- A shuffled list starts over in VLC when it reaches the end.
 
 ## 1.0.0 (2026-12-21)
 

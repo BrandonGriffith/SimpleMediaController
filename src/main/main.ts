@@ -316,7 +316,7 @@ handle('play-list', async (itemIds: number[], shuffle: boolean, keepFirst = fals
   if (!player) return failed('VLC was not found on this PC. You can choose another player in Settings.');
   try {
     const tracks = library.tracksOf(queue.map(({ itemId }) => itemId));
-    await playPlaylist(player, queue.map(({ file }, at) => ({ file, ...tracks[at] })));
+    await playPlaylist(player, queue.map(({ file }, at) => ({ file, ...tracks[at] })), shuffle === true);
   } catch (error) {
     return failed(`The player could not be started: ${(error as NodeJS.ErrnoException).code ?? 'unknown problem'}.`);
   }
