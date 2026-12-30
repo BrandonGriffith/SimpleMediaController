@@ -117,6 +117,13 @@ export function chosenIn(lines: readonly Row[], keys: ReadonlySet<number>): Row[
   return [...new Map(chosen.map((row) => [row.key, row])).values()];
 }
 
+/** What Play sends: several chosen rows, or else everything shown, beginning with the one that is chosen. */
+export function rowsToPlay(shown: readonly Row[], chosen: readonly Row[]): readonly Row[] {
+  if (chosen.length > 1) return chosen;
+  const start = Math.max(0, shown.findIndex((row) => row.key === chosen[0]?.key));
+  return [...shown.slice(start), ...shown.slice(0, start)];
+}
+
 // Search
 
 // Letters that don't come apart into a plain letter and an accent.

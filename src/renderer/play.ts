@@ -6,10 +6,11 @@ export async function playItems(
   { run, say }: Pick<AppContextValue, 'run' | 'say'>,
   itemIds: number[],
   shuffle: boolean,
+  keepFirst = false,
 ): Promise<boolean> {
   let left = 0;
   const worked = await run(
-    window.media.playList(itemIds, shuffle).then((result) => {
+    window.media.playList(itemIds, shuffle, keepFirst).then((result) => {
       if (result.ok) left = result.left;
       return result;
     }),

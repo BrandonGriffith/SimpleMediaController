@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { LibraryItem, LibraryState } from '../src/shared/types.ts';
 import {
   arrange, chosenIn, count, countIn, folderName, formatDay, formatDuration, formatSize, gapBeside, groupPlays, lineWith, linesOf, linkCandidates, matcher,
-  moveEntries, naturalSort, nextIndex, NOTHING, placesOf, playlistIn, readOptions, readView, rowsIn, select, sortRows, type Row, totalLength,
+  moveEntries, naturalSort, nextIndex, NOTHING, placesOf, playlistIn, readOptions, readView, rowsIn, rowsToPlay, select, sortRows, type Row, totalLength,
 } from '../src/renderer/view.ts';
 
 const item = (id: number, more: Partial<LibraryItem> = {}): LibraryItem => ({
@@ -28,6 +28,13 @@ const library = (more: Partial<LibraryState> = {}): LibraryState => ({
 const rows = (...items: LibraryItem[]): Row[] => items.map((each) => ({ key: each.id, item: each }));
 const ids = (list: readonly Row[]) => list.map((row) => row.item.id);
 const keys = (list: readonly Row[]) => list.map((row) => row.key);
+
+test('one chosen song plays first and the rest follow; several chosen play by themselves', () => {
+  const shown = rows(item(1), item(2), item(3), item(4));
+  expect(ids(rowsToPlay(shown, []))).toEqual([1, 2, 3, 4]);
+  expect(ids(rowsToPlay(shown, [shown[2]!]))).toEqual([3, 4, 1, 2]);
+  expect(ids(rowsToPlay(shown, [shown[1]!, shown[3]!]))).toEqual([2, 4]);
+});
 
 describe('what each view shows', () => {
   const state = library({

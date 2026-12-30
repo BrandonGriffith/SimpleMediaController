@@ -328,9 +328,19 @@ async function checkSmallLibrary() {
   check('forgetting a file can be undone', forgotten && remembered);
   await app.run('window.media.setHideUnavailable(true)');
 
-  // Enter with several rows chosen plays them as a list.
+  // Shuffle with one row chosen plays everything, that one first.
   await app.click(sidebar('All'));
   await app.until(async () => (await app.run(rowsShown)) === 3, 3000);
+  await app.click(`document.querySelector('#row-1')`);
+  const listsBeforeOne = (await app.state()).history.length;
+  await app.click(`document.querySelector('button.shuffle')`);
+  const playedOn = await app.until(async () => {
+    const { history } = await app.state();
+    return history.length === listsBeforeOne + 1 && history[0].itemIds.length === 3;
+  }, 5000);
+  check('Shuffle with one row chosen plays the whole list', playedOn, (await app.state()).history[0]);
+
+  // Enter with several rows chosen plays them as a list.
   await app.click(`document.querySelector('#row-0')`);
   await app.press('a', 'KeyA', 65, 2);
   const listsBefore = (await app.state()).history.length;
