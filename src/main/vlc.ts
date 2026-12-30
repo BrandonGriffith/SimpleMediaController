@@ -104,18 +104,18 @@ export async function findVlc(): Promise<string | null> {
  * These apply to this VLC window only. It has to be a separate window, because one that
  * is already open would ignore them.
  */
-const VLC_OPTIONS = ['--no-one-instance', '--no-repeat', '--no-loop', '--no-random'];
+const VLC_OPTIONS = ['--no-one-instance', '--no-repeat', '--no-random'];
 
 let playlistWindow: ChildProcess | null = null;
 
 const isVlc = (player: string) => path.win32.basename(player).toLowerCase() === 'vlc.exe';
 
 /** Other players get only the playlist file, because they have their own options. */
-export function playerArguments(player: string, playlist: string): string[] {
-  return isVlc(player) ? [...VLC_OPTIONS, playlist] : [playlist];
+export function playerArguments(player: string, playlist: string, loop: boolean): string[] {
+  return isVlc(player) ? [...VLC_OPTIONS, loop ? '--loop' : '--no-loop', playlist] : [playlist];
 }
 
-export async function playPlaylist(player: string, files: (string | Track)[]): Promise<void> {
+export async function playPlaylist(player: string, files: (string | Track)[], loop = false): Promise<void> {
   const folder = path.join(os.tmpdir(), 'SimpleMediaController');
   await mkdir(folder, { recursive: true });
   const playlist = path.join(folder, 'now-playing.m3u8');
@@ -124,7 +124,7 @@ export async function playPlaylist(player: string, files: (string | Track)[]): P
   await new Promise<void>((resolve, reject) => {
     // Replaces the last playlist, so two don't play over each other.
     if (isVlc(player)) playlistWindow?.kill();
-    const child = spawn(player, playerArguments(player, playlist), { detached: true, stdio: 'ignore' });
+    const child = spawn(player, playerArguments(player, playlist, loop), { detached: true, stdio: 'ignore' });
     child.once('error', reject);
     child.once('exit', () => {
       if (playlistWindow === child) playlistWindow = null;

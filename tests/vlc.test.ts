@@ -62,10 +62,11 @@ test('reads the files a playlist file names, however they are written', () => {
 });
 
 test('gives its options to VLC only', () => {
-  expect(playerArguments('C:\\Program Files\\VideoLAN\\VLC\\VLC.EXE', 'list.m3u8')).toEqual([
-    '--no-one-instance', '--no-repeat', '--no-loop', '--no-random', 'list.m3u8',
+  expect(playerArguments('C:\\Program Files\\VideoLAN\\VLC\\VLC.EXE', 'list.m3u8', false)).toEqual([
+    '--no-one-instance', '--no-repeat', '--no-random', '--no-loop', 'list.m3u8',
   ]);
-  expect(playerArguments('C:\\vlc.exe\\other.exe', 'list.m3u8')).toEqual(['list.m3u8']);
+  expect(playerArguments('C:\\VLC\\vlc.exe', 'list.m3u8', true)).toContain('--loop');
+  expect(playerArguments('C:\\vlc.exe\\other.exe', 'list.m3u8', true)).toEqual(['list.m3u8']);
 });
 
 test('writes the playlist, and reports a player that is no longer there', async () => {
