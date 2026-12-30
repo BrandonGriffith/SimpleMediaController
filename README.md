@@ -111,11 +111,11 @@ A file that can't be reached is greyed out. In Settings you can hide these inste
 | F | Add to or remove from favorites |
 | Shift + F10 or the Menu key | Open the menu for a file |
 | Ctrl + F | Search |
-| F5 | Look for new and removed files, and new cover pictures |
+| F5 | Look for new and removed files, and new or changed cover pictures |
 | Ctrl + Plus / Minus | Make everything larger or smaller |
 | Ctrl + 0 | Go back to the normal size |
 | Alt + Up / Down | Move within a playlist |
-| Delete | Remove from a playlist |
+| Delete | Remove from a playlist or the history |
 | Ctrl + Z | Undo, while the message with Undo shows |
 
 The same list is in Settings.
@@ -182,7 +182,7 @@ Built with Electron, React, Vite and TypeScript. It uses `music-metadata` for ta
 |---|---|
 | `npm start` | Builds and opens the app |
 | `npm test` | Runs the unit tests inside Electron, with made-up files |
-| `npm run check-app` | Opens the real app with made-up files in a temporary folder and uses it as a person would. Takes about a minute, and no player opens |
+| `npm run check-app` | Opens the real app with made-up files in a temporary folder and uses it as a person would. Takes about a minute, and no player opens. It prints only what failed; add `-- --verbose` to see every check |
 | `npm run typecheck` | Checks the types |
 | `npm run make-icon` | Makes the icon files from `build/icon.svg`. Run it after changing the SVG |
 | `npm run dist` | Builds the installer and the portable program into `release/`, using `electron-builder` and the Electron program file already in `node_modules` |

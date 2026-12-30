@@ -51,6 +51,7 @@ export class Thumbnails {
   private readonly stop = new AbortController();
   private readonly waiting: (() => void)[] = [];
   private running = 0;
+  private lookedAgainAt = 0;
   /** The pictures saved for each item. The folder is read once, as reading it after every picture made adds up. */
   private saved: Promise<Map<number, Set<string>>> | null = null;
 
@@ -71,8 +72,9 @@ export class Thumbnails {
     return started;
   }
 
-  /** Tries again for items that had no picture, as one may have been put beside them since. */
+  /** Tries again for items that had no picture, and notices covers that were replaced since theirs was saved. */
   lookAgain(): void {
+    this.lookedAgainAt = Date.now();
     this.withoutPicture.clear();
   }
 
@@ -115,19 +117,24 @@ export class Thumbnails {
   }
 
   private async findOrMake(item: PictureItem, file: string, key: string, picture: string): Promise<string | null> {
-    if (await exists(picture)) return picture;
-    if (this.withoutPicture.has(key) || this.stop.signal.aborted) return null;
+    const saved = await stat(picture).catch(() => null);
+    const outdated =
+      saved && item.kind === 'music' && saved.mtimeMs < this.lookedAgainAt && (await this.coverChanged(file, saved.mtimeMs));
+    if (saved && !outdated) return picture;
+    // An outdated picture is still better than none.
+    const fallback = saved ? picture : null;
+    if (this.withoutPicture.has(key) || this.stop.signal.aborted) return fallback;
 
     if (this.running >= MAX_JOBS) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.running += 1;
     try {
-      if (this.stop.signal.aborted) return null;
+      if (this.stop.signal.aborted) return fallback;
       const jpeg = item.kind === 'music' ? await this.fromMusic(file) : await this.fromVideo(file, item.duration);
-      if (this.stop.signal.aborted) return null;
+      if (this.stop.signal.aborted) return fallback;
       if (!jpeg) {
         // If the drive was unplugged meanwhile, it is worth trying again later.
         if (await exists(file)) this.withoutPicture.add(key);
-        return null;
+        return fallback;
       }
       await mkdir(this.folder, { recursive: true });
       const partial = path.join(this.folder, `${key}.partial`);
@@ -155,14 +162,25 @@ export class Thumbnails {
     await Promise.all(older.map((name) => rm(path.join(this.folder, name), { force: true }).catch(() => {})));
   }
 
+  private async coverBeside(file: string): Promise<string | null> {
+    const folder = path.dirname(file);
+    const name = pickCover(await readdir(folder).catch(() => []));
+    return name && path.join(folder, name);
+  }
+
+  /** A copied file keeps its old date, so when it arrived in its place counts too. */
+  private async coverChanged(file: string, since: number): Promise<boolean> {
+    const cover = await this.coverBeside(file);
+    const found = cover && (await stat(cover).catch(() => null));
+    return Boolean(found && Math.max(found.mtimeMs, found.ctimeMs) > since);
+  }
+
   private async fromMusic(file: string): Promise<Buffer | null> {
     const embedded = await parseFile(file).then(({ common }) => selectCover(common.picture)?.data, () => undefined);
     const picture = embedded && (await this.shrink(embedded));
     if (picture) return picture;
-    const folder = path.dirname(file);
-    const name = pickCover(await readdir(folder).catch(() => []));
-    if (!name) return null;
-    const cover = path.join(folder, name);
+    const cover = await this.coverBeside(file);
+    if (!cover) return null;
     const usable = await stat(cover).then((found) => found.isFile() && found.size <= MAX_COVER_BYTES, () => false);
     return (usable && (await this.shrink(await readFile(cover)))) || null;
   }

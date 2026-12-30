@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { findTool } from '../src/main/ffmpeg.ts';
 import { isCoverName, pickCover, Thumbnails } from '../src/main/thumbnails.ts';
@@ -89,6 +90,33 @@ describe.skipIf(!ffmpeg)('with ffmpeg', () => {
 
     expect(await thumbnails.get(song(2), file)).toBe(path.join(cache, '1-2.jpg'));
     expect((await readdir(cache)).sort()).toEqual(['1-2.jpg', '11-1.jpg']);
+  });
+
+  test('replaces the picture of a changed cover after looking again', async () => {
+    const file = path.join(media, 'song.mp3');
+    const cover = path.join(media, 'cover.jpg');
+    await writeFile(file, 'not really a song');
+    picture(cover, 'red', '50x40');
+    const first = await thumbnails.get(song(), file);
+    const madeAt = (await stat(first!)).mtimeMs;
+    await wait(20);
+    thumbnails.lookAgain();
+    expect(await thumbnails.get(song(), file)).toBe(first);
+    expect((await stat(first!)).mtimeMs).toBe(madeAt);
+
+    await rm(cover);
+    picture(cover, 'blue', '50x40');
+    // As if copied from somewhere, which keeps its old date.
+    await utimes(cover, new Date(0), new Date(0));
+    thumbnails.lookAgain();
+    expect(look((await thumbnails.get(song(), file))!).blue).toBeGreaterThan(200);
+
+    // A broken cover doesn't take the picture away.
+    await wait(20);
+    await writeFile(cover, 'broken');
+    thumbnails.lookAgain();
+    expect(await thumbnails.get(song(), file)).toBe(first);
+    expect(look(first!).blue).toBeGreaterThan(200);
   });
 
   test('deletes the pictures of forgotten items only', async () => {

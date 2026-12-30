@@ -36,7 +36,6 @@ export function buildPlaylist(tracks: (string | Track)[], plainPaths = false): s
   return ['#EXTM3U', ...lines, ''].join(plainPaths ? '\r\n' : '\n');
 }
 
-/** A file name made from a playlist's name, without the characters Windows doesn't allow. */
 /**
  * The files a playlist file names, in order, as full paths. Lines may be paths, relative to the playlist's folder,
  * or file addresses. Web addresses and comments are left out.
@@ -69,6 +68,7 @@ export function readPlaylist(contents: Uint8Array, playlistFile: string): string
     });
 }
 
+/** A file name made from a playlist's name, without the characters Windows doesn't allow. */
 export function playlistFileName(name: string): string {
   const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').trim();
   return `${safe || 'Playlist'}.m3u8`;

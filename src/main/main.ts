@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent } from 'electron';
-import type { ActionResult, AddResult, CreateResult, ImportResult, PlayResult, SaveResult, FileList, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
+import type { ActionResult, AddResult, CreateResult, ImportResult, PlayResult, SaveResult, FileList, HistoryEntry, LibraryItem, LibraryState, PlaylistPlace, ProfileInfo, Theme, UndoResult } from '../shared/types.ts';
 import { Crashes } from './crashes.ts';
 import { makeUpdate, remember, type FullState, type SentState } from '../shared/state-update.ts';
 import { openDatabase } from './database.ts';
@@ -65,10 +65,12 @@ function currentTheme(): Theme {
 
 /** The items last read, so a change that touched only a few reads only those again. */
 let itemsRead: { profile: OpenProfile; items: LibraryItem[] } | null = null;
-function itemsOf(profile: OpenProfile | null, changed?: number[]): LibraryItem[] {
+function itemsOf(profile: OpenProfile | null, history: HistoryEntry[], changed?: number[]): LibraryItem[] {
   if (!profile) return [];
   const items =
-    changed && itemsRead?.profile === profile ? profile.library.itemsUpdated(itemsRead.items, changed) : profile.library.items();
+    changed && itemsRead?.profile === profile
+      ? profile.library.itemsUpdated(itemsRead.items, changed, history)
+      : profile.library.items(undefined, history);
   itemsRead = { profile, items };
   return items;
 }
@@ -76,15 +78,15 @@ function itemsOf(profile: OpenProfile | null, changed?: number[]): LibraryItem[]
 /** Given item numbers, only those items are read again. Without, everything is. */
 function currentState(changed?: number[]): LibraryState {
   const library = open?.library;
-  const history = library?.historyPage();
+  const { entries: history, older: olderHistory } = library?.historyPage() ?? { entries: [], older: false };
   return {
     profile: open?.info ?? null,
     profiles: profileList,
     folders: library?.folders() ?? [],
-    items: itemsOf(open, changed),
+    items: itemsOf(open, history, changed),
     playlists: library?.playlists() ?? [],
-    history: history?.entries ?? [],
-    olderHistory: history?.older ?? false,
+    history,
+    olderHistory,
     unsupported: library?.unsupported() ?? NONE,
     unreadable: library?.unreadable() ?? NONE,
     settings: {
@@ -116,9 +118,9 @@ function announce(changed?: number[]) {
   mainWindow.webContents.send('state-changed', update);
 }
 
-/** A scan reports often. Sending the whole library each time would slow the window down. */
 /** The items changed since the last update, or null if any may have changed. */
 let progressed: Set<number> | null = new Set();
+/** A scan reports often. Sending the whole library each time would slow the window down. */
 function announceSoon(changed?: number[]) {
   if (!changed) progressed = null;
   else for (const id of changed) progressed?.add(id);
@@ -201,7 +203,7 @@ handle('get-state', (): FullState => {
 
 handle('add-folder', async (): Promise<ActionResult> => {
   // Automated checks can't use the Windows folder picker, so they name a folder instead.
-  let folder = process.env.SMC_TEST_FOLDER;
+  let folder = testData ? process.env.SMC_TEST_FOLDER : undefined;
   if (!folder) {
     const choice = await dialog.showOpenDialog(mainWindow!, {
       title: 'Choose a folder with music or videos',
@@ -469,12 +471,12 @@ handle('clear-history', () => {
   return result.ok ? offerUndo(() => library.restoreHistory(cleared)) : result;
 });
 
+/** Tokens are never used twice, so an old Undo button can't undo something newer. */
+let lastToken = 0;
 /**
  * Only the latest can be undone, as only its message is on screen. It belongs to the profile it was done in.
  * An undo may answer an ActionResult, to say it didn't work.
  */
-/** Tokens are never used twice, so an old Undo button can't undo something newer. */
-let lastToken = 0;
 let undoable: { token: number; profile: OpenProfile; undo: () => unknown; dropped?: () => unknown } | null = null;
 /** `dropped` runs once it can no longer be undone: another change took its place, or its profile was closed. */
 function offerUndo(undo: () => unknown, profile = current(), dropped?: () => unknown): UndoResult {
@@ -588,11 +590,17 @@ async function openProfile(info: ProfileInfo): Promise<void> {
     announce();
   };
   library.onProgress = announceSoon;
+  library.onScan = watchFolders;
   library.onForgotten = (ids) => void thumbnails.forget(ids);
   void thumbnails.keepOnly(library.itemIds());
   open = profile;
   notice = opened.notice;
-  profiles.setLast(info.id);
+  try {
+    profiles.setLast(info.id);
+  } catch (error) {
+    // The profile is open all the same. At worst another one opens next time.
+    console.error('Remembering the open profile failed:', (error as Error).message);
+  }
   nativeTheme.themeSource = currentTheme();
   announce();
   void scanning(profile, () => library.rescan());
