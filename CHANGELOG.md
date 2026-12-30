@@ -2,7 +2,9 @@
 
 What changed in each release of Simple Media Controller. Newest first.
 
-## Unreleased
+## 1.1.0 (2026-12-30)
+
+Shuffle plays your whole list and keeps going, the history lasts, and new files and covers show up sooner.
 
 - Play and Shuffle with one song selected begin with that song and go on with the rest of the list, instead of stopping after it.
 - A shuffled list starts over in VLC when it reaches the end.
